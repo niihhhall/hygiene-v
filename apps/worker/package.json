@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p scripts/tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "hygiene:inspect": "tsx scripts/inspect-csv.ts"
+    "hygiene:inspect": "tsx scripts/inspect-csv.ts",
+    "hygiene:sample": "tsx scripts/hygiene-sample.ts"
   },
   "dependencies": {
     "@hygiene/shared": "workspace:*",
