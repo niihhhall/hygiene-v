@@ -33,6 +33,8 @@ const RawEnvSchema = z.object({
   DATABASE_URL: optionalSecret,
   INNGEST_EVENT_KEY: optionalSecret,
   INNGEST_SIGNING_KEY: optionalSecret,
+  /** Local Inngest Dev Server (no signing). Never set in production. */
+  INNGEST_DEV: flag,
 
   BRIGHTDATA_API_TOKEN: optionalSecret,
   BRIGHTDATA_DATASET_ID: optionalSecret,

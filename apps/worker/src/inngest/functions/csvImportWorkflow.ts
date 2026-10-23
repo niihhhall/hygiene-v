@@ -1,0 +1,81 @@
+/**
+ * csvImportWorkflow (spec §5.1, MARKEYE-59) and airtableRetrySweep (MARKEYE-65).
+ */
+import type { Inngest } from "inngest";
+import type { AppEnv } from "../../lib/env";
+import { runCsvImport } from "../../pipeline/csv-import";
+import type { HygieneServices } from "../../pipeline/services";
+import { sweepAirtable } from "../../services/airtable.service";
+import { CsvImportEventSchema, EVENTS, eventIds } from "../client";
+import { inngestSteps } from "./leadHygieneWorkflow";
+
+/** Inngest accepts large sendEvent batches, but chunking keeps each step payload small. */
+const FAN_OUT_CHUNK = 100;
+
+export function createCsvImportWorkflow(inngest: Inngest, services: () => HygieneServices) {
+  return inngest.createFunction(
+    {
+      id: "csv-import-workflow",
+      name: "CSV import",
+      retries: 2,
+      concurrency: [{ limit: 1 }],
+      triggers: [{ event: EVENTS.csvImportRequested }],
+    },
+    async ({ event, step }) => {
+      const data = CsvImportEventSchema.parse(event.data);
+      const s = services();
+      const result = await runCsvImport(
+        s,
+        data.importId,
+        inngestSteps(step),
+        async (leadIds, importId) => {
+          for (let i = 0; i < leadIds.length; i += FAN_OUT_CHUNK) {
+            const chunk = leadIds.slice(i, i + FAN_OUT_CHUNK);
+            await step.sendEvent(
+              `fan-out-${i / FAN_OUT_CHUNK}`,
+              chunk.map((leadId) => ({
+                name: EVENTS.hygieneRequested,
+                id: eventIds.hygiene(leadId, importId),
+                data: { leadId, runKey: importId, force: false },
+              })),
+            );
+          }
+          return leadIds.length;
+        },
+        {
+          ...(data.limit === undefined ? {} : { limit: data.limit }),
+          triggerHygiene: data.triggerHygiene,
+        },
+      );
+      return result.summary;
+    },
+  );
+}
+
+export function createAirtableRetrySweep(
+  inngest: Inngest,
+  env: AppEnv,
+  services: () => HygieneServices,
+) {
+  return inngest.createFunction(
+    {
+      id: "airtable-retry-sweep",
+      name: "Airtable retry sweep",
+      retries: 1,
+      triggers: [{ cron: "*/30 * * * *" }],
+    },
+    async ({ step }) => {
+      if (!env.airtableEnabled || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID)
+        return { skipped: "airtable not configured" };
+      const cfg = {
+        apiToken: env.AIRTABLE_API_TOKEN,
+        baseId: env.AIRTABLE_BASE_ID,
+        table: env.AIRTABLE_TABLE_NAME,
+      };
+      return step.run("sweep", () => {
+        const s = services();
+        return sweepAirtable(cfg, s.repo, s.ctx, { clock: s.clock });
+      });
+    },
+  );
+}

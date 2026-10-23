@@ -86,10 +86,10 @@ export async function runCsvImport(
     };
   });
 
+  // Not wrapped in steps.run: in Inngest the trigger is itself a step (step.sendEvent),
+  // and steps cannot be nested. Event ids make a repeated fan-out a no-op.
   const triggered =
-    options.triggerHygiene === false
-      ? 0
-      : await steps.run("trigger-hygiene", () => trigger(upserted.leadIds, importId));
+    options.triggerHygiene === false ? 0 : await trigger(upserted.leadIds, importId);
 
   const summary: ImportSummary = {
     total_rows: upserted.totalRows,
