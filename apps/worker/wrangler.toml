@@ -1,0 +1,13 @@
+name = "hygiene-v-worker"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Non-secret configuration. Secrets are set with `wrangler secret put <NAME>`
+# (production) or in apps/worker/.dev.vars (local, git-ignored). See .env.example.
+[vars]
+RUN_MODE = "dry_run"
+LOG_LEVEL = "info"
+
+[observability]
+enabled = true

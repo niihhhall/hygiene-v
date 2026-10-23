@@ -1,0 +1,8 @@
+pnpm-lock.yaml
+apps/worker/drizzle/
+coverage/
+.wrangler/
+data/
+docs/
+tasks/
+*.md
