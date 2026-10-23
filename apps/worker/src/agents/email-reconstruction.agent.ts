@@ -128,7 +128,7 @@ export function reconstructEmails(input: ReconstructionInput): ReconstructionRes
     for (const pattern of EMAIL_PATTERNS) {
       const local = buildLocalPart(pattern, first, last);
       if (!local) continue;
-      if (initial && local.charAt(0) !== initial) {
+      if (initial && !local.startsWith(initial)) {
         filteredByInitial++;
         continue;
       }
