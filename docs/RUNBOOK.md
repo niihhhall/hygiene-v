@@ -1,7 +1,6 @@
 # Runbook — Phase 1 Lead Hygiene
 
-Operational guide. Commands assume the repo root and pnpm. Setup steps that depend on code
-not yet written are marked _(after M1)_.
+Operational guide. Commands assume the repo root and pnpm.
 
 ## 0. Golden rules
 
@@ -13,17 +12,23 @@ not yet written are marked _(after M1)_.
    `VERIFICATION_CREDIT_BUDGET` (default 500) is a hard stop.
 4. **Nothing sends email.** If you see anything that looks like sending, stop and report it.
 
-## 1. Local setup _(after M1)_
+## 1. Local setup
 
 ```powershell
 pnpm install
 Copy-Item .env.example apps/worker/.dev.vars      # fill in values; .dev.vars is git-ignored
-pnpm db:migrate                                    # applies Drizzle migrations to DATABASE_URL
-pnpm dev                                           # wrangler dev on :8787
+$env:DATABASE_URL = "<neon dev branch url>"; pnpm db:migrate
+pnpm dev                                           # wrangler dev on :8787 (set INNGEST_DEV=1 in .dev.vars)
 npx inngest-cli@latest dev -u http://localhost:8787/api/inngest   # second terminal
 ```
 
 Use a **Neon branch** (e.g. `dev`) for local work, never the main branch.
+
+Before any API work, check the file itself (counts only, safe to share):
+
+```powershell
+pnpm hygiene:inspect
+```
 
 ## 2. Import the CSV
 
@@ -46,11 +51,14 @@ If `invalid_rows > 0`, read `invalid_rows[].issues`, fix the source CSV, and re-
 Dry run (no paid calls, no network to providers, no DB required):
 
 ```powershell
-pnpm hygiene:sample --limit 10 --mode dry_run
+pnpm hygiene:sample -- --limit 10 --mode dry_run
+pnpm hygiene:sample -- --limit 10 --mode dry_run --masked-only --details   # the calibration set
 ```
 
-Prints one block per lead: `lead_id, full_name, company, linkedin_status, email_status,
-verified_email, email_candidates, fit_score, tier, next_action`, then totals.
+Prints one row per lead: `lead_id, full_name, company, linkedin_status, email_status,
+verified_email, email_candidates, fit_score, tier, next_action` (score/tier show `—`: Phase 2),
+then totals, simulated credits and the pattern report. `--details` lists every candidate.
+The first 9 CSV rows are the prior-reply leads; `--masked-only` selects masked, no-reply leads.
 
 Review checklist:
 - [ ] All 10 have normalized LinkedIn URLs and email domains.
@@ -63,12 +71,12 @@ Live calibration on the same 10 (only after the dry run is approved). Every cand
 verified, about 50 credits:
 
 ```powershell
-pnpm hygiene:sample --limit 10 --mode live --verify-mode exhaustive --persist
+pnpm hygiene:sample -- --limit 10 --mode live --verify-mode exhaustive --masked-only --persist
 pnpm hygiene:patterns          # which patterns came back safe / invalid / catch-all
 ```
 
 Review the pattern report, decide the learned order (and whether to enable Parallel), then
-run the rest with `--verify-mode learned_order`. Check `/api/health` for remaining credits
+run the rest with `--verify-mode learned_order` (`--offset 10 --limit 233 --masked-only`). Check `/api/health` for remaining credits
 before and after.
 
 ## 4. Full run (243) — only after the live 10 pass review
@@ -121,7 +129,7 @@ curl.exe -X POST http://localhost:8787/api/leads/<lead_id>/manual-email `
   -d '{\"email\":\"jane@acme.com\",\"note\":\"found on firm website\"}'
 ```
 
-## 7. Deploy _(after M5)_
+## 7. Deploy
 
 ```powershell
 cd apps/worker

@@ -317,7 +317,7 @@ See ADR 0002.
    result handling, failover, learned-order checking, hygiene outcome rules, and
    deduplication.
 2. Drizzle migrations apply cleanly to an empty Neon branch.
-3. `pnpm hygiene:sample --limit 10 --mode dry_run` processes exactly 10 leads with no paid
+3. `pnpm hygiene:sample -- --limit 10 --mode dry_run` processes exactly 10 leads with no paid
    calls and prints, for each lead: `lead_id, full_name, company, linkedin_status,
    email_status, verified_email, email_candidates, next_action`. The master prompt's
    `fit_score` and `tier` columns print as `—` (deferred).

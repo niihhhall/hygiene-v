@@ -21,7 +21,8 @@
     "db:migrate": "pnpm --filter @hygiene/worker db:migrate",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
     "hygiene:inspect": "pnpm --filter @hygiene/worker hygiene:inspect",
-    "hygiene:sample": "pnpm --filter @hygiene/worker hygiene:sample"
+    "hygiene:sample": "pnpm --filter @hygiene/worker hygiene:sample",
+    "hygiene:patterns": "pnpm --filter @hygiene/worker hygiene:patterns"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
