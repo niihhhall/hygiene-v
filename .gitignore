@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+.wrangler/
+coverage/
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Lead data contains PII (names, emails, LinkedIn URLs) — keep out of git
+data/*.csv
+!data/sample_leads.csv
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
