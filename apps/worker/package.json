@@ -6,9 +6,10 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p scripts/tsconfig.json",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "hygiene:inspect": "tsx scripts/inspect-csv.ts"
   },
   "dependencies": {
     "@hygiene/shared": "workspace:*",
@@ -21,7 +22,9 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261023.1",
     "@electric-sql/pglite": "0.5.11",
+    "@types/node": "26.6.5",
     "drizzle-kit": "0.31.11",
+    "tsx": "4.23.15",
     "wrangler": "4.152.0"
   }
 }
