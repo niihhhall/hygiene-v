@@ -9,6 +9,7 @@ import { verifierApiKey, type AppEnv } from "../lib/env";
 import type { Logger } from "../lib/logger";
 import { TokenBucket } from "../lib/rate-limit";
 import { systemClock, type Clock } from "../lib/utils";
+import { createAirtableSink } from "../services/airtable.service";
 import type { BrightDataConfig } from "../services/brightdata.service";
 import {
   createVerifier,
@@ -100,6 +101,21 @@ export function buildServices(
     ? { apiKey: live ? (env.PARALLEL_API_KEY ?? "") : DRY }
     : null;
 
+  const review =
+    options.review !== undefined
+      ? options.review
+      : env.airtableEnabled && env.AIRTABLE_API_TOKEN && env.AIRTABLE_BASE_ID
+        ? createAirtableSink(
+            {
+              apiToken: env.AIRTABLE_API_TOKEN,
+              baseId: env.AIRTABLE_BASE_ID,
+              table: env.AIRTABLE_TABLE_NAME,
+            },
+            repo,
+            clock,
+          )
+        : null;
+
   return {
     repo,
     logger,
@@ -114,7 +130,7 @@ export function buildServices(
     }),
     brightdata,
     parallel,
-    review: options.review ?? null,
+    review,
     verifyMode: options.verifyMode ?? env.VERIFY_MODE,
     linkedinTtlMs: env.LINKEDIN_RESULT_TTL_DAYS * 24 * 60 * 60 * 1000,
   };
