@@ -10,7 +10,7 @@ import {
 } from "../../src/services/provider-client";
 import { FakeClock } from "../helpers/fake-clock";
 
-const SECRET = "sk_live_supersecret";
+const SECRET = "test-only-fake-credential-123";
 
 function request(over: Partial<ProviderRequest> = {}): ProviderRequest {
   return {

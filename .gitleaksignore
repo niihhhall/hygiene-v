@@ -1,0 +1,4 @@
+# Reviewed false positives (2026-10-23). Exact fingerprints (commit:file:rule:line), so a
+# real secret anywhere else is still reported.
+# Fake API key in a unit test that resembled a Stripe key; replaced in the next commit.
+7ab72a8784b5d3fce33bf66224226155a61b4796:apps/worker/test/services/provider-client.test.ts:stripe-access-token:13

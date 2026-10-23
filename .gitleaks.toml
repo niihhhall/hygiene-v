@@ -1,0 +1,7 @@
+# gitleaks configuration — default ruleset plus two reviewed exclusions.
+[extend]
+useDefault = true
+# This project never uses LinkedIn OAuth (LinkedIn data comes via Bright Data). These two
+# generic rules fire on our own identifiers such as `LinkedInStatusSchema` and
+# "LinkedIn agent: classification…" in docs. Reviewed 2026-10-23.
+disabledRules = ["linkedin-client-id", "linkedin-client-secret"]
