@@ -1,0 +1,187 @@
+import { describe, expect, it, vi } from "vitest";
+import { classifyLinkedIn, extractProfile } from "../../src/agents/linkedin.agent";
+import { MemoryRepository } from "../../src/db/memory-repository";
+import { noopLogger } from "../../src/lib/logger";
+import {
+  lookupLinkedInProfile,
+  type BrightDataLookup,
+} from "../../src/services/brightdata.service";
+import type { CallContext } from "../../src/services/provider-client";
+import { FakeClock } from "../helpers/fake-clock";
+
+const URL_ = "https://www.linkedin.com/in/janedoe";
+const cfg = {
+  apiToken: "test-only-fake-credential-123",
+  datasetId: "gd_test",
+  maxPolls: 3,
+  pollIntervalMs: 1000,
+};
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const liveCtx = (f: typeof fetch, clock = new FakeClock()): CallContext => ({
+  repo: new MemoryRepository(),
+  logger: noopLogger,
+  mode: "live",
+  fetch: f,
+  clock,
+  retry: { maxAttempts: 2, random: () => 0 },
+});
+
+const PROFILE = {
+  id: "janedoe",
+  linkedin_id: "janedoe",
+  name: "Jane Doe",
+  position: "Fractional CFO at Acme",
+  city: "Austin, Texas, United States",
+  url: URL_,
+  about: "I help founders with month-end close and client reporting.",
+  current_company: { name: "Acme CFO Partners" },
+  activity: [{ title: "Hiring a staff accountant" }],
+};
+
+describe("lookupLinkedInProfile", () => {
+  it("posts the URL to the synchronous scrape endpoint with bearer auth", async () => {
+    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, [PROFILE])));
+    const out = await lookupLinkedInProfile(URL_, cfg, liveCtx(f));
+    expect(out).toMatchObject({ kind: "records", fromCache: false });
+    const [url, init] = f.mock.calls[0]!;
+    expect(url).toBe(
+      "https://api.brightdata.com/datasets/v3/scrape?dataset_id=gd_test&format=json&include_errors=true&notify=false",
+    );
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify({ input: [{ url: URL_ }] }));
+    expect((init?.headers as Record<string, string>)["authorization"]).toBe(
+      `Bearer ${cfg.apiToken}`,
+    );
+  });
+
+  it("polls progress after a 202 and downloads the snapshot when ready", async () => {
+    const f = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(() =>
+        Promise.resolve(json(202, { snapshot_id: "sd_1", message: "still in progress" })),
+      )
+      .mockImplementationOnce(() => Promise.resolve(json(200, { status: "running" })))
+      .mockImplementationOnce(() => Promise.resolve(json(200, { status: "ready" })))
+      .mockImplementationOnce(() => Promise.resolve(json(200, [PROFILE])));
+    const clock = new FakeClock();
+    const out = await lookupLinkedInProfile(URL_, cfg, liveCtx(f, clock));
+    expect(out).toMatchObject({ kind: "records", snapshotId: "sd_1" });
+    expect(f.mock.calls.map((c) => c[0] as string)).toEqual([
+      expect.stringContaining("/scrape?"),
+      "https://api.brightdata.com/datasets/v3/progress/sd_1",
+      "https://api.brightdata.com/datasets/v3/progress/sd_1",
+      "https://api.brightdata.com/datasets/v3/snapshot/sd_1?format=json",
+    ]);
+    expect(clock.sleeps).toEqual([1000, 1000]);
+  });
+
+  it("gives up as pending after maxPolls", async () => {
+    const f = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(() => Promise.resolve(json(202, { snapshot_id: "sd_2" })))
+      .mockImplementation(() => Promise.resolve(json(200, { status: "running" })));
+    expect(await lookupLinkedInProfile(URL_, cfg, liveCtx(f))).toMatchObject({
+      kind: "pending",
+      snapshotId: "sd_2",
+    });
+  });
+
+  it("caches a successful lookup but never a 202", async () => {
+    const repo = new MemoryRepository();
+    const ok = vi.fn<typeof fetch>(() => Promise.resolve(json(200, [PROFILE])));
+    await lookupLinkedInProfile(URL_, cfg, { ...liveCtx(ok), repo });
+    const again = await lookupLinkedInProfile(URL_, cfg, { ...liveCtx(ok), repo });
+    expect(ok).toHaveBeenCalledTimes(1);
+    expect(again).toMatchObject({ kind: "records", fromCache: true });
+  });
+
+  it.each([
+    [401, false],
+    [404, false],
+    [429, true],
+    [503, true],
+  ])("reports HTTP %i as failed (retryable=%s)", async (status, retryable) => {
+    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(status, { error: "x" })));
+    expect(await lookupLinkedInProfile(URL_, cfg, liveCtx(f))).toMatchObject({
+      kind: "failed",
+      status,
+      retryable,
+    });
+  });
+});
+
+describe("classifyLinkedIn", () => {
+  const records = (...r: unknown[]): BrightDataLookup => ({
+    kind: "records",
+    records: r as never,
+    snapshotId: null,
+    raw: r,
+    fromCache: false,
+  });
+
+  it("marks a returned profile live and extracts fields and signals", () => {
+    const out = classifyLinkedIn(records(PROFILE));
+    expect(out.status).toBe("linkedin_live");
+    expect(out.profile).toEqual({
+      fullName: "Jane Doe",
+      currentTitle: "Fractional CFO at Acme",
+      currentCompany: "Acme CFO Partners",
+      location: "Austin, Texas, United States",
+      profileUrl: URL_,
+      publicIdentifier: "janedoe",
+      intentSignals: [
+        { type: "about", text: PROFILE.about },
+        { type: "activity", text: "Hiring a staff accountant" },
+      ],
+    });
+  });
+
+  it("marks not_found only for an explicit not-found code", () => {
+    expect(
+      classifyLinkedIn(
+        records({ error: "Page does not exist", error_code: "dead_page", input_url: URL_ }),
+      ).status,
+    ).toBe("linkedin_not_found");
+  });
+
+  it.each([
+    [{ error: "Blocked by login wall", error_code: "login_required" }, "blocked or rate limited"],
+    [{ error: "HTTP 999 from linkedin" }, "blocked or rate limited"],
+    [{ error: "Something odd", error_code: "crawl_failed" }, "bright data error: crawl_failed"],
+    [{ warning: "Profile might not exist" }, "record has no profile identity"],
+  ])("never guesses not_found from free text: %j → unknown", (record, reason) => {
+    expect(classifyLinkedIn(records(record))).toMatchObject({ status: "linkedin_unknown", reason });
+  });
+
+  it("treats empty results, pending snapshots and provider outages as unknown", () => {
+    expect(classifyLinkedIn(records()).status).toBe("linkedin_unknown");
+    expect(classifyLinkedIn({ kind: "pending", snapshotId: "sd", raw: null }).status).toBe(
+      "linkedin_unknown",
+    );
+    expect(
+      classifyLinkedIn({ kind: "failed", status: 429, retryable: true, message: "", raw: null })
+        .status,
+    ).toBe("linkedin_unknown");
+    expect(
+      classifyLinkedIn({
+        kind: "failed",
+        status: null,
+        retryable: true,
+        message: "timeout",
+        raw: null,
+      }).status,
+    ).toBe("linkedin_unknown");
+  });
+
+  it.each([400, 401, 403, 404])("treats HTTP %i as our error, not the lead's", (status) => {
+    expect(
+      classifyLinkedIn({ kind: "failed", status, retryable: false, message: "", raw: null }).status,
+    ).toBe("linkedin_error");
+  });
+
+  it("falls back to experience for title and company", () => {
+    const p = extractProfile({ name: "A", experience: [{ title: "Owner", company: "Books LLC" }] });
+    expect(p).toMatchObject({ currentTitle: "Owner", currentCompany: "Books LLC" });
+  });
+});
