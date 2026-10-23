@@ -42,6 +42,6 @@ Individual scripts: `pnpm typecheck`, `pnpm lint` (`pnpm lint:fix` to autofix),
 ## Scope reminder (Phase 1)
 
 In scope: normalize → LinkedIn validation → email reconstruction → email verification →
-ICP scoring → tier + next action. Neon Postgres is source of truth; Airtable is the
+next action. ICP scoring and tiers are deferred to Phase 2 (`docs/PHASE_2_SCORING_NOTES.md`). Neon Postgres is source of truth; Airtable is the
 review dashboard. Out of scope: sending email, sequences, copywriting, reply
 classification, CRM sync, meeting booking.
