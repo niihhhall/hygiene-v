@@ -56,16 +56,20 @@ Review checklist:
 - [ ] All 10 have normalized LinkedIn URLs and email domains.
 - [ ] Masked leads have candidates that all start with the masked first initial.
 - [ ] No role addresses (`info@`, `hello@`, …) are selected.
-- [ ] Scores match a hand calculation for 2–3 leads (reasons are printed with `--explain`).
+- [ ] `next_action` matches spec §6.5 for 2–3 leads checked by hand.
 - [ ] Running the command twice prints identical output.
 
-Live run of the same 10 (only after the dry run is approved):
+Live calibration on the same 10 (only after the dry run is approved). Every candidate is
+verified, about 50 credits:
 
 ```powershell
-pnpm hygiene:sample --limit 10 --mode live --persist
+pnpm hygiene:sample --limit 10 --mode live --verify-mode exhaustive --persist
+pnpm hygiene:patterns          # which patterns came back safe / invalid / catch-all
 ```
 
-Check `/api/health` for remaining credits before and after.
+Review the pattern report, decide the learned order (and whether to enable Parallel), then
+run the rest with `--verify-mode learned_order`. Check `/api/health` for remaining credits
+before and after.
 
 ## 4. Full run (243) — only after the live 10 pass review
 

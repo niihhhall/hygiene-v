@@ -1,6 +1,11 @@
 # Phase 1 Spec — Lead Hygiene & Verification
 
-Status: Draft v1 (2026-10-23) · Owner: Nihal Mishra · Linear project: Phase 1 – Lead Hygiene & Verification
+Status: Draft v2 (2026-10-23) · Owner: Nihal Mishra · Linear project: Phase 1 – Lead Hygiene & Verification
+
+> **v2 scope change (owner decision, 2026-10-23):** Phase 1 is list hygiene only:
+> normalize, check LinkedIn, reconstruct and verify emails. ICP scoring, tiers and the
+> scoring bonus rules move to a later phase (§6.5). Email verification is calibrated on
+> 10 leads first, and the email patterns that work are then applied to the rest (§6.4).
 
 ## 1. Objective
 
@@ -11,15 +16,17 @@ bookkeeping firm owners) into a hygiene-ready list in which every lead has:
 - a LinkedIn existence result
 - reconstructed email candidates, each verified by a verification provider
 - at most one `verified_email`, promoted only under the rules in §6.4
-- an ICP fit score, an intent score, a tier and a next action
+- a hygiene `next_action` (§6.5)
 
 Neon Postgres is the source of truth. Airtable is the review dashboard and receives
 review-ready fields only.
 
 ### Out of scope (Phase 1)
 
-Sending email, sequences, copywriting, reply classification, CRM sync, meeting booking,
-campaign orchestration. No code path in this repo may send an email.
+ICP scoring and tiers (deferred), sending email, sequences, copywriting, reply
+classification, CRM sync, meeting booking, campaign orchestration. No code path in this
+repo may send an email. The score/tier columns exist in the schema but stay `null` in
+Phase 1.
 
 ## 2. Input data profile
 
@@ -49,8 +56,8 @@ POST /api/leads/import-csv ──► csv_imports row ──► event leads/csv.i
                                                        │ fan-out: one event per valid lead
                                                        ▼
                                   leadHygieneWorkflow (Inngest, one run per lead)
-   normalize → LinkedIn check (Bright Data) → reconstruct candidates (+ Parallel for high-potential)
-          → verify candidates (provider chain) → score → tier + next action → persist → Airtable sync
+   normalize → LinkedIn check (Bright Data) → reconstruct candidates (+ optional Parallel fallback)
+          → verify candidates (provider chain) → hygiene next_action → persist → Airtable sync
 ```
 
 - Runtime: Cloudflare Worker (Hono router) serving the API and the Inngest handler
@@ -110,10 +117,12 @@ Concurrency: at most 1 run per `leadId` at a time, with a global cap set by
 | 3 | `linkedin-enrich` | LinkedIn agent: Bright Data | no URL, or a non-error result younger than `LINKEDIN_RESULT_TTL_DAYS` unless `force` |
 | 4 | `email-reconstruct` | Email reconstruction (+ Parallel) | full email present (it becomes the single candidate) |
 | 5 | `email-verify` | Email verification chain | every candidate already has a final result |
-| 6 | `score` | Lead scoring | never |
-| 7 | `assign-tier` | Lead scoring | never |
-| 8 | `persist` | Neon | never |
-| 9 | `airtable-sync` | Airtable | Airtable not configured. Failures here are non-fatal |
+| 6 | `hygiene-outcome` | Hygiene outcome (§6.5) | never |
+| 7 | `persist` | Neon | never |
+| 8 | `airtable-sync` | Airtable | Airtable not configured. Failures here are non-fatal |
+
+The master prompt's steps 6–7 (score, tier) are deferred to a later phase. The workflow
+reserves a `score` step slot so it can be added without changing step ids.
 
 ### 5.3 Idempotency and retries
 
@@ -196,11 +205,11 @@ Pure function: `CsvLeadRow → NormalizedLead`.
   accounts, billing, mail, hr`) are never primary candidates.
 - Confidence (0–100) comes from pattern prior × domain rank. The secondary domain is
   worth 0.6 of the primary.
-- Parallel.ai: called when the lead is high-potential, meaning provisional score ≥
-  `PARALLEL_MIN_PROVISIONAL_SCORE` (default 60) or a prior positive reply. Provisional
-  score is §6.5 run with the information available at this point. Parallel results are
-  added as `source = parallel` candidates with `verification_status = pending` and are
-  never treated as verified.
+- Parallel.ai: used only as a fallback, and disabled by default
+  (`PARALLEL_ENABLED=false`). When it is enabled, it runs only for leads whose pattern
+  candidates produced no `safe` result. Whether to enable it is decided after the
+  calibration run (§6.4). Parallel results are added as `source = parallel` candidates
+  with `verification_status = pending` and are never treated as verified.
 - Every candidate is upserted with `source ∈ {pattern, parallel, website, manual}`,
   `confidence_score` and `verification_status = pending`.
 
@@ -226,9 +235,21 @@ ZeroBounce, giving 550 free credits in total.
   3. Results are cached per address across leads and reruns.
   4. Hard budget: `VERIFICATION_CREDIT_BUDGET` (default 500, leaving a safety margin under
      550). When it is reached, the remaining leads get `verification_deferred`.
-  5. Mode `VERIFY_MODE=exhaustive` (default) checks every remaining candidate on
-     non-catch-all domains, as the "exactly one safe" rule requires. The alternative,
-     `stop_on_first_safe`, is described in open question Q2.
+- **Calibrate on a small batch first, then apply what works** (owner decision):
+  1. **Calibration** (`VERIFY_MODE=exhaustive`, 5–10 leads, live): every candidate is
+     verified, which costs about 5 credits per lead on domains that are not catch-all, or
+     roughly 50 in total.
+  2. **Pattern report** (`pnpm hygiene:patterns`): for each pattern (`first`,
+     `first.last`, `flast`, and so on), how many candidates came back `safe`, `invalid`
+     or `catch_all`, plus how many domains are catch-all. A human reviews it.
+  3. **Learned order** (`VERIFY_MODE=learned_order`, remaining leads): candidates are
+     checked in order of how often each pattern was `safe` during calibration, and
+     checking stops at the first `safe`. That is about 1–2 credits per lead, so roughly
+     300–450 for the rest. A lead promoted this way records
+     `notes: verified_by_learned_order` because a second valid alias would not be
+     detected. That trade-off was accepted to fit the credit budget.
+  - The calibration leads keep their exhaustive results. Rerunning with `force` repeats
+    calibration.
 - Promotion to `verified_email` happens only if all of these hold:
   - exactly one candidate is `safe`
   - it is not a role address
@@ -244,47 +265,25 @@ ZeroBounce, giving 550 free credits in total.
 | All invalid / no candidates | `no_valid_email` | `no_valid_email` |
 | Budget exhausted / all providers down | `verification_deferred` | `needs_enrichment` |
 
-### 6.5 Lead scoring (`lead-scoring.agent.ts`)
+### 6.5 Hygiene outcome (Phase 1) and deferred scoring
 
-Deterministic and pure. Each point is recorded as a reason in `agent_runs.output.reasons`,
-so any score can be explained.
+Phase 1 does not compute scores or tiers. `fit_score`, `intent_score`, `total_score`,
+`tier`, `campaign_track`, `signal_type` and `signal_strength` stay `null`.
+`lead-scoring.agent.ts` is created as the Phase 2 placeholder and is not wired into the
+workflow. The scoring rules from the master prompt are kept in
+`docs/PHASE_2_SCORING_NOTES.md` for that phase.
 
-`fit_score` (cap 60):
+`next_action` comes from the hygiene results only. Rules are checked in this order and the
+first match wins:
 
-| Signal | Points | Note |
-|---|---|---|
-| Role: fractional or virtual CFO | 20 | Role signals are mutually exclusive: only the highest applies |
-| Role: CPA or accounting firm owner/partner | 20 | |
-| Role: bookkeeping firm owner | 15 | |
-| Seniority: founder, owner, CEO, managing partner, partner, principal, president | 15 | |
-| Firm appears to serve multiple clients | 10 | Firm-type company name or "clients" in the LinkedIn about text |
-| US-based | 5 | |
-
-The maximum is 20 + 15 + 10 + 5 = 50, so the 60 cap is never reached. Open question Q1
-covers whether that is what you intended.
-
-`intent_score` (cap 40): hiring finance/bookkeeping/reporting +15 · client reporting,
-dashboards, month-end close or advisory mentioned +10 · offers CFO/advisory services +10 ·
-uses QuickBooks/Xero/Karbon/TaxDome/Canopy +10 · prior positive reply (`hot_lead`) +20 ·
-active relevant LinkedIn signal +5.
-
-`total_score = fit + intent`. Tiers: A 80–100, B 60–79, C 0–59.
-
-- `campaign_track`: `fractional_cfo | cpa_firm | bookkeeping_firm | unclear`, taken from
-  the role signal that won.
-- `signal_type`: the strongest intent signal's category, or `none`.
-- `signal_strength`: strong (prior reply, hiring, or intent ≥ 25) · medium (intent 10–24)
-  · weak (1–9) · none.
-- `next_action`, first match wins:
-  1. `exclude`: `campaign_status = not_interested`, or the LinkedIn profile is not found
-     and there is no email
-  2. `no_valid_email`: verification found no valid address
-  3. `manual_review`: `multiple_valid_manual_review`, `catch_all_manual_review`, or
-     `email_changed`
-  4. `needs_enrichment`: deferred or unknown verification, or LinkedIn unknown and tier ≠ C
-  5. `ready_for_phase_2`: `verified` and tier A or B
-  6. otherwise `needs_enrichment`
-
+1. `exclude`: `campaign_status = not_interested`
+2. `manual_review`: `multiple_valid_manual_review`, `catch_all_manual_review`,
+   `campaign_status = email_changed`, or `linkedin_not_found`
+3. `no_valid_email`: verification found no valid address (all invalid, or no candidates)
+4. `needs_enrichment`: verification deferred, only risky or unknown results, or
+   `linkedin_unknown`
+5. `ready_for_phase_2`: `email_status = verified` and `linkedin_status = linkedin_live`
+6. otherwise `manual_review`
 ## 7. Airtable sync
 
 See ADR 0002.
@@ -314,22 +313,27 @@ See ADR 0002.
 ## 9. Acceptance criteria
 
 1. `pnpm typecheck`, `pnpm lint` and `pnpm test` pass. Unit tests cover CSV parsing,
-   masked-email detection, candidate generation, LinkedIn URL normalization, scoring, tier
-   assignment, verification result handling and failover, and deduplication.
+   masked-email detection, candidate generation, LinkedIn URL normalization, verification
+   result handling, failover, learned-order checking, hygiene outcome rules, and
+   deduplication.
 2. Drizzle migrations apply cleanly to an empty Neon branch.
 3. `pnpm hygiene:sample --limit 10 --mode dry_run` processes exactly 10 leads with no paid
    calls and prints, for each lead: `lead_id, full_name, company, linkedin_status,
-   email_status, verified_email, email_candidates, fit_score, tier, next_action`.
+   email_status, verified_email, email_candidates, next_action`. The master prompt's
+   `fit_score` and `tier` columns print as `—` (deferred).
 4. Running the same command twice gives identical results and creates no duplicate
    candidate rows.
-5. Live mode stays disabled until a human approves the dry-run output. Then a 10-lead live
-   run comes first, and the full 243 only after that passes review.
+5. Rollout order, each step gated on human approval of the previous one:
+   1. dry run on 10 leads
+   2. live calibration on 10 leads (exhaustive)
+   3. pattern report review
+   4. remaining leads in learned order
 
-## 10. Open questions
+## 10. Decisions log
 
-| # | Question | Default if unanswered |
-|---|---|---|
-| Q1 | The fit-score maximum is 50, not 60, so with intent ≤ 40, tier A needs intent ≥ 30. Is that intended? | Keep the weights as specified |
-| Q2 | 550 credits vs roughly 5 candidates per lead on non-catch-all domains: verify all 243 exhaustively, or verify in tier order until the budget runs out? | Exhaustive, processed in descending provisional score until `VERIFICATION_CREDIT_BUDGET` |
-| Q3 | Without a website/hiring research step, most intent signals come only from LinkedIn and Parallel. Should Parallel also be used for intent research on B-tier leads? | Parallel only for high-potential leads (§6.3) |
-| Q4 | Should `email_changed` leads (1) skip reconstruction and go straight to manual review? | Manual review |
+| # | Decision (2026-10-23, owner) |
+|---|---|
+| D1 | Phase 1 is hygiene only: normalize, LinkedIn check, email reconstruction and verification. Scoring, tiers and bonus rules are deferred to a later phase. |
+| D2 | Verify 5–10 leads exhaustively first, look at which email patterns work, then apply that learned order to the remaining leads. |
+| D3 | Parallel.ai is a disabled-by-default fallback, enabled only if calibration shows pattern guessing is insufficient. |
+| D4 | `email_changed` leads go to manual review (default; not contested). |
