@@ -204,7 +204,11 @@ export async function verifyLeadEmails(
   let emailStatus: EmailStatus;
   let selected: EmailCandidateRow | null = null;
 
-  if (promotable.length === 1) {
+  // In exhaustive mode "exactly one safe" needs every candidate checked: a budget/provider
+  // stop with candidates still pending means a second safe address could still exist.
+  const incomplete = options.mode === "exhaustive" && deferredReason !== null && pending.length > 0;
+
+  if (promotable.length === 1 && !incomplete) {
     selected = promotable[0] ?? null;
     emailStatus = "verified";
     if (stoppedEarly || (options.mode === "learned_order" && pending.length > 0))

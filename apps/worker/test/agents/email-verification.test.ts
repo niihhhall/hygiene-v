@@ -237,6 +237,16 @@ describe("verifyLeadEmails", () => {
       expect(Object.values(out.statuses).filter((s) => s === "pending")).toHaveLength(3);
     });
 
+    it("does not promote a lone safe address when an exhaustive run stopped early", async () => {
+      const v = new ScriptedVerifier("bouncer", { "jane.doe@acme.com": "safe" }, repo);
+      const out = await run([v], JANE, { mode: "exhaustive" }, 2);
+      expect(out).toMatchObject({
+        emailStatus: "verification_deferred",
+        verifiedEmail: null,
+        selectedCandidateId: null,
+      });
+    });
+
     it("force re-verifies everything", async () => {
       const v = new ScriptedVerifier("bouncer", {}, repo);
       await run([v], JANE);

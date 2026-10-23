@@ -131,7 +131,7 @@ describe("reconstructEmails — edge cases", () => {
   it("generates only first@ when there is no last name", () => {
     const out = reconstructEmails({ ...base, lastName: null });
     expect(out.candidates.map((c) => c.candidateEmail)).toEqual(["jane@acme.com"]);
-    expect(out.warnings).toEqual(["no last name; only the first-name pattern can be generated"]);
+    expect(out.warnings).toEqual(["no last name, so only the first-name pattern can be generated"]);
   });
 
   it("returns nothing without a usable first name", () => {

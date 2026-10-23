@@ -107,7 +107,7 @@ export function reconstructEmails(input: ReconstructionInput): ReconstructionRes
       candidates: [],
       warnings: ["no usable first name; cannot generate pattern candidates"],
     };
-  if (!last) warnings.push("no last name; only the first-name pattern can be generated");
+  if (!last) warnings.push("no last name, so only the first-name pattern can be generated");
 
   const domains: { domain: string; factor: number }[] = [];
   if (input.emailDomain) domains.push({ domain: input.emailDomain, factor: 1 });
