@@ -1,0 +1,379 @@
+import type { ListLeadsQuery, NormalizedLead } from "@hygiene/shared";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  ne,
+  sql,
+  sum,
+  type SQL,
+} from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import {
+  CSV_UPDATABLE_FIELDS,
+  FINAL_VERIFICATION_STATUSES,
+  NotFoundError,
+  leadInsertValues,
+  type CandidatePatch,
+  type FinishAgentRun,
+  type LeadPatch,
+  type NewAgentRun,
+  type NewProviderResponse,
+  type PatternStat,
+  type ProviderHealthUpdate,
+  type Repository,
+  type UpsertLeadResult,
+} from "./repository";
+import {
+  agentRuns,
+  csvImports,
+  emailCandidates,
+  leads,
+  linkedinResults,
+  providerHealth,
+  providerResponses,
+  type CsvImportRow,
+  type LeadRow,
+  type NewLinkedInResultRow,
+} from "./schema";
+
+/** Any Drizzle Postgres database: neon-http in production, PGlite in tests. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle's own default for "any schema"; only the query builder is used, never relational queries
+export type Db<H extends PgQueryResultHKT = PgQueryResultHKT> = PgDatabase<H, any>;
+
+export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository {
+  constructor(private readonly db: Db<H>) {}
+
+  // ---- leads ----
+
+  async upsertLead(lead: NormalizedLead): Promise<UpsertLeadResult> {
+    const values = leadInsertValues(lead);
+    const set = Object.fromEntries(CSV_UPDATABLE_FIELDS.map((f) => [f, values[f]]));
+    const [row] = await this.db
+      .insert(leads)
+      .values(values)
+      .onConflictDoUpdate({ target: leads.leadId, set: { ...set, updatedAt: new Date() } })
+      .returning({ id: leads.id, inserted: sql<boolean>`(xmax = 0)` });
+    if (!row) throw new Error(`upsertLead returned no row for ${lead.lead_id}`);
+    const stored = await this.getLeadById(row.id);
+    if (!stored) throw new NotFoundError("lead", row.id);
+    return { lead: stored, inserted: row.inserted };
+  }
+
+  async getLeadByLeadId(leadId: string): Promise<LeadRow | null> {
+    const [row] = await this.db.select().from(leads).where(eq(leads.leadId, leadId)).limit(1);
+    return row ?? null;
+  }
+
+  async getLeadById(id: string): Promise<LeadRow | null> {
+    const [row] = await this.db.select().from(leads).where(eq(leads.id, id)).limit(1);
+    return row ?? null;
+  }
+
+  async updateLead(id: string, patch: LeadPatch): Promise<LeadRow> {
+    const [row] = await this.db
+      .update(leads)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(leads.id, id))
+      .returning();
+    if (!row) throw new NotFoundError("lead", id);
+    return row;
+  }
+
+  async listLeads(query: ListLeadsQuery): Promise<{ rows: LeadRow[]; total: number }> {
+    const filters: SQL[] = [];
+    if (query.tier) filters.push(eq(leads.tier, query.tier));
+    if (query.email_status) filters.push(eq(leads.emailStatus, query.email_status));
+    if (query.linkedin_status) filters.push(eq(leads.linkedinStatus, query.linkedin_status));
+    if (query.campaign_track) filters.push(eq(leads.campaignTrack, query.campaign_track));
+    if (query.next_action) filters.push(eq(leads.nextAction, query.next_action));
+    const where = filters.length ? and(...filters) : undefined;
+
+    const order =
+      query.sort === "updated_at_desc"
+        ? [desc(leads.updatedAt), asc(leads.leadId)]
+        : query.sort === "lead_id_asc"
+          ? [asc(leads.leadId)]
+          : [sql`${leads.totalScore} DESC NULLS LAST`, asc(leads.leadId)];
+
+    const [rows, totals] = await Promise.all([
+      this.db
+        .select()
+        .from(leads)
+        .where(where)
+        .orderBy(...order)
+        .limit(query.page_size)
+        .offset((query.page - 1) * query.page_size),
+      this.db.select({ total: count() }).from(leads).where(where),
+    ]);
+    return { rows, total: totals[0]?.total ?? 0 };
+  }
+
+  async listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]> {
+    return this.db
+      .select()
+      .from(leads)
+      .where(eq(leads.airtableSyncStatus, status))
+      .orderBy(asc(leads.updatedAt))
+      .limit(limit);
+  }
+
+  // ---- email candidates ----
+
+  async upsertCandidates(leadId: string, drafts: Parameters<Repository["upsertCandidates"]>[1]) {
+    if (drafts.length) {
+      await this.db
+        .insert(emailCandidates)
+        .values(
+          drafts.map((d) => ({
+            leadId,
+            candidateEmail: d.candidateEmail.toLowerCase(),
+            pattern: d.pattern,
+            source: d.source,
+            confidenceScore: d.confidenceScore,
+            isRoleAddress: d.isRoleAddress,
+          })),
+        )
+        .onConflictDoNothing({ target: [emailCandidates.leadId, emailCandidates.candidateEmail] });
+    }
+    return this.listCandidates(leadId);
+  }
+
+  async listCandidates(leadId: string) {
+    return this.db
+      .select()
+      .from(emailCandidates)
+      .where(eq(emailCandidates.leadId, leadId))
+      .orderBy(desc(emailCandidates.confidenceScore), asc(emailCandidates.candidateEmail));
+  }
+
+  async updateCandidate(id: string, patch: CandidatePatch) {
+    const [row] = await this.db
+      .update(emailCandidates)
+      .set(patch)
+      .where(eq(emailCandidates.id, id))
+      .returning();
+    if (!row) throw new NotFoundError("email candidate", id);
+    return row;
+  }
+
+  async selectCandidate(leadId: string, candidateId: string | null): Promise<void> {
+    // Two statements: a single UPDATE could transiently violate the partial unique index.
+    await this.db
+      .update(emailCandidates)
+      .set({ isSelected: false })
+      .where(and(eq(emailCandidates.leadId, leadId), eq(emailCandidates.isSelected, true)));
+    if (candidateId) {
+      const [row] = await this.db
+        .update(emailCandidates)
+        .set({ isSelected: true })
+        .where(and(eq(emailCandidates.leadId, leadId), eq(emailCandidates.id, candidateId)))
+        .returning({ id: emailCandidates.id });
+      if (!row) throw new NotFoundError("email candidate", candidateId);
+    }
+  }
+
+  async findVerifiedCandidateByEmail(email: string) {
+    const [row] = await this.db
+      .select()
+      .from(emailCandidates)
+      .where(
+        and(
+          eq(emailCandidates.candidateEmail, email.toLowerCase()),
+          inArray(emailCandidates.verificationStatus, [...FINAL_VERIFICATION_STATUSES]),
+        ),
+      )
+      .orderBy(sql`${emailCandidates.checkedAt} DESC NULLS LAST`)
+      .limit(1);
+    return row ?? null;
+  }
+
+  async patternStats(): Promise<PatternStat[]> {
+    const rows = await this.db
+      .select({
+        pattern: emailCandidates.pattern,
+        status: emailCandidates.verificationStatus,
+        n: count(),
+      })
+      .from(emailCandidates)
+      .where(
+        and(
+          eq(emailCandidates.source, "pattern"),
+          isNotNull(emailCandidates.pattern),
+          ne(emailCandidates.verificationStatus, "pending"),
+        ),
+      )
+      .groupBy(emailCandidates.pattern, emailCandidates.verificationStatus);
+    return rows.map((r) => ({ pattern: r.pattern, status: r.status, count: r.n }) as PatternStat);
+  }
+
+  // ---- linkedin ----
+
+  async insertLinkedInResult(row: Omit<NewLinkedInResultRow, "id">) {
+    const [out] = await this.db.insert(linkedinResults).values(row).returning();
+    if (!out) throw new Error("insertLinkedInResult returned no row");
+    return out;
+  }
+
+  async latestLinkedInResult(leadId: string) {
+    const [row] = await this.db
+      .select()
+      .from(linkedinResults)
+      .where(eq(linkedinResults.leadId, leadId))
+      .orderBy(desc(linkedinResults.checkedAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  // ---- audit ----
+
+  async startAgentRun(run: NewAgentRun) {
+    const [row] = await this.db
+      .insert(agentRuns)
+      .values({ ...run, status: "running", input: run.input ?? null })
+      .returning();
+    if (!row) throw new Error("startAgentRun returned no row");
+    return row;
+  }
+
+  async finishAgentRun(id: string, result: FinishAgentRun) {
+    const [row] = await this.db
+      .update(agentRuns)
+      .set({
+        status: result.status,
+        output: result.output ?? null,
+        error: result.error ?? null,
+        finishedAt: new Date(),
+      })
+      .where(eq(agentRuns.id, id))
+      .returning();
+    if (!row) throw new NotFoundError("agent run", id);
+    return row;
+  }
+
+  async listAgentRuns(leadId: string, limit = 50) {
+    return this.db
+      .select()
+      .from(agentRuns)
+      .where(eq(agentRuns.leadId, leadId))
+      .orderBy(desc(agentRuns.startedAt))
+      .limit(limit);
+  }
+
+  // ---- provider responses ----
+
+  async insertProviderResponse(row: NewProviderResponse) {
+    const [out] = await this.db.insert(providerResponses).values(row).returning();
+    if (!out) throw new Error("insertProviderResponse returned no row");
+    return out;
+  }
+
+  async findCachedResponse(requestHash: string, since: Date) {
+    const [row] = await this.db
+      .select()
+      .from(providerResponses)
+      .where(
+        and(
+          eq(providerResponses.requestHash, requestHash),
+          eq(providerResponses.success, true),
+          gte(providerResponses.createdAt, since),
+        ),
+      )
+      .orderBy(desc(providerResponses.createdAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async creditsUsed(providers: readonly string[], since?: Date): Promise<number> {
+    if (!providers.length) return 0;
+    const filters: SQL[] = [inArray(providerResponses.provider, [...providers])];
+    if (since) filters.push(gte(providerResponses.createdAt, since));
+    const [row] = await this.db
+      .select({ total: sum(providerResponses.creditsUsed) })
+      .from(providerResponses)
+      .where(and(...filters));
+    return Number(row?.total ?? 0);
+  }
+
+  // ---- provider health ----
+
+  async getProviderHealth(provider: string) {
+    const [row] = await this.db
+      .select()
+      .from(providerHealth)
+      .where(eq(providerHealth.provider, provider))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async listProviderHealth() {
+    return this.db.select().from(providerHealth).orderBy(asc(providerHealth.provider));
+  }
+
+  async setProviderHealth(provider: string, update: ProviderHealthUpdate) {
+    const set = {
+      state: update.state,
+      ...(update.cooldownUntil !== undefined ? { cooldownUntil: update.cooldownUntil } : {}),
+      ...(update.lastError !== undefined ? { lastError: update.lastError } : {}),
+      ...(update.creditsRemaining !== undefined
+        ? { creditsRemaining: update.creditsRemaining }
+        : {}),
+      updatedAt: new Date(),
+    };
+    const [row] = await this.db
+      .insert(providerHealth)
+      .values({ provider, ...set })
+      .onConflictDoUpdate({ target: providerHealth.provider, set })
+      .returning();
+    if (!row) throw new Error("setProviderHealth returned no row");
+    return row;
+  }
+
+  // ---- csv imports ----
+
+  async createImport(input: {
+    filename: string | null;
+    csvText: string;
+    contentSha256: string;
+    options: unknown;
+  }) {
+    const [existing] = await this.db
+      .select()
+      .from(csvImports)
+      .where(eq(csvImports.contentSha256, input.contentSha256))
+      .orderBy(asc(csvImports.createdAt))
+      .limit(1);
+    if (existing) return { row: existing, created: false };
+    const [row] = await this.db
+      .insert(csvImports)
+      .values({ ...input, status: "uploaded" })
+      .returning();
+    if (!row) throw new Error("createImport returned no row");
+    return { row, created: true };
+  }
+
+  async getImport(id: string) {
+    const [row] = await this.db.select().from(csvImports).where(eq(csvImports.id, id)).limit(1);
+    return row ?? null;
+  }
+
+  async updateImport(
+    id: string,
+    patch: Partial<
+      Pick<CsvImportRow, "status" | "options" | "summary" | "invalidRows" | "finishedAt">
+    >,
+  ) {
+    const [row] = await this.db
+      .update(csvImports)
+      .set(patch)
+      .where(eq(csvImports.id, id))
+      .returning();
+    if (!row) throw new NotFoundError("csv import", id);
+    return row;
+  }
+}
