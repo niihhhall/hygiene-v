@@ -76,6 +76,35 @@ describe("lookupLinkedInProfile", () => {
     expect(clock.sleeps).toEqual([1000, 1000]);
   });
 
+  it("waits past the ~60 s synchronous window instead of timing out", async () => {
+    vi.useFakeTimers();
+    try {
+      // Like real fetch: answers after 75 s unless the client aborts first.
+      const f = vi.fn<typeof fetch>(
+        (_url, init) =>
+          new Promise<Response>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              resolve(json(200, [PROFILE]));
+            }, 75_000);
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(timer);
+              reject(new DOMException("aborted", "AbortError"));
+            });
+          }),
+      );
+      let result: BrightDataLookup | undefined;
+      void lookupLinkedInProfile(URL_, cfg, liveCtx(f)).then((r) => {
+        result = r;
+      });
+      // Advance in small steps so the async setup before fetch() runs between ticks.
+      for (let s = 0; s < 120 && !result; s++) await vi.advanceTimersByTimeAsync(1000);
+      expect(result).toMatchObject({ kind: "records" });
+      expect(f).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives up as pending after maxPolls", async () => {
     const f = vi
       .fn<typeof fetch>()

@@ -17,6 +17,16 @@ import { callProvider, type CallContext } from "./provider-client";
 
 const BASE = "https://api.brightdata.com/datasets/v3";
 export const LINKEDIN_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * The synchronous scrape holds the request open for about a minute before it answers with
+ * records or a 202 + snapshot_id. A 60 s client timeout cut it off just before that answer
+ * (first live test, 2026-10-26), so leave a wide margin. A timed-out scrape is retried and
+ * every retry can cost a credit, so it must not time out early.
+ */
+export const SCRAPE_TIMEOUT_MS = 150_000;
+/** Polling after a 202: 18 × 10 s = 3 minutes before giving up as `pending`. */
+export const DEFAULT_MAX_POLLS = 18;
+export const DEFAULT_POLL_INTERVAL_MS = 10_000;
 
 /** Lenient view of one dataset record; unknown fields pass through untouched. */
 export const BrightDataProfileRecordSchema = z
@@ -102,7 +112,7 @@ export async function lookupLinkedInProfile(
       payload: { datasetId: cfg.datasetId, url: profileUrl },
       cacheTtlMs: LINKEDIN_CACHE_TTL_MS,
       force: options.force ?? false,
-      timeoutMs: 60_000,
+      timeoutMs: SCRAPE_TIMEOUT_MS,
       // A 202 "still running" body is not a result and must not be cached.
       isCacheable: (body) => snapshotIdOf(body) === null && parseRecords(body).length > 0,
     });
@@ -126,8 +136,8 @@ export async function lookupLinkedInProfile(
         raw: res.body,
       };
 
-    for (let i = 0; i < (cfg.maxPolls ?? 6); i++) {
-      await clock.sleep(cfg.pollIntervalMs ?? 10_000);
+    for (let i = 0; i < (cfg.maxPolls ?? DEFAULT_MAX_POLLS); i++) {
+      await clock.sleep(cfg.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
       const progress = await callProvider(ctx, {
         provider: "brightdata",
         endpoint: "/datasets/v3/progress",
