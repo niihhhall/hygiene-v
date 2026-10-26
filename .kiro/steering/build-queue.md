@@ -70,8 +70,10 @@ to date after every piece of work (see `conventions.md`).
 - Parallel.ai: owner decided to use it (2026-10-26, ~80k credits) for missing LinkedIn
   profiles and email research. New task MARKEYE-102. Needs PARALLEL_API_KEY.
 - Already filled: API_TOKEN and the non-secret settings.
-- Empty: DATABASE_URL (Neon), INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest Cloud),
-  BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID, BOUNCER_API_KEY, EMAILABLE_API_KEY,
+- Filled and checked: DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
+  BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`, LinkedIn people
+  profiles).
+- Empty: INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest Cloud), BOUNCER_API_KEY, EMAILABLE_API_KEY,
   KICKBOX_API_KEY, ZEROBOUNCE_API_KEY, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID, SENTRY_DSN,
   ATTIO_API_KEY, PARALLEL_API_KEY (only if Parallel gets enabled).
 - LINEAR_API_KEY is only for the PowerShell Linear scripts. Set it in the shell.
