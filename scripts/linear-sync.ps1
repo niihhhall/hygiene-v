@@ -4,7 +4,7 @@
 param(
   [string]$PlanPath = "tasks/plan.md",
   [string]$TeamId = "c56d977b-c205-47fe-9e33-8fba7d4080c0",
-  [string]$ProjectName = "Phase 1 – Lead Hygiene & Verification",
+  [string]$ProjectName = "Lead Hygiene & Verification",
   [string]$RepoUrl = "https://github.com/niihhhall/hygiene-v",
   [string]$MapOut = "linear-map.json",
   [switch]$ParseOnly
@@ -31,12 +31,12 @@ function Gql([string]$query, [hashtable]$vars = @{}) {
 # ---------- parse plan ----------
 $milestones = [ordered]@{}; $tasks = @(); $current = $null
 foreach ($line in Get-Content -Encoding UTF8 $PlanPath) {
-  if ($line -match '^## (M\d+) — (.+)$') { $current = "$($Matches[1]) — $($Matches[2])"; $milestones[$current] = $true; continue }
+  if ($line -match '^## (M\d+): (.+)$') { $current = "$($Matches[1]): $($Matches[2])"; $milestones[$current] = $true; continue }
   if ($current -and $line -match '^\| (\d+) \| (.+?) \| (\w+) \| (\d+) \| (.+?) \| (.+?) \|$') {
     $tasks += [pscustomobject]@{
       Num = [int]$Matches[1]; Title = ($Matches[2] -replace '\*\*', '' -replace '`', ''); RawTitle = $Matches[2]
       Label = $Matches[3]; Est = [int]$Matches[4]
-      BlockedBy = @(if ($Matches[5].Trim() -ne '—') { $Matches[5] -split ',\s*' | ForEach-Object { [int]$_ } })
+      BlockedBy = @(if ($Matches[5].Trim() -notin @('none', [string][char]0x2014)) { $Matches[5] -split ',\s*' | ForEach-Object { [int]$_ } })
       Acceptance = $Matches[6]; Milestone = $current
     }
   }
