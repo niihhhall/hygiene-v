@@ -105,6 +105,24 @@ describe("lookupLinkedInProfile", () => {
     }
   });
 
+  it("stops polling at the deadline even when progress calls are slow", async () => {
+    const clock = new FakeClock();
+    const f = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(() => Promise.resolve(json(202, { snapshot_id: "sd_3" })))
+      .mockImplementation(() => {
+        clock.advance(2500); // each progress call takes 2.5 s
+        return Promise.resolve(json(200, { status: "running" }));
+      });
+    // Budget: 3 polls × 1 s = 3 s. After the first slow call there is no room for another.
+    expect(await lookupLinkedInProfile(URL_, cfg, liveCtx(f, clock))).toMatchObject({
+      kind: "pending",
+      snapshotId: "sd_3",
+    });
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(clock.now()).toBeLessThanOrEqual(3000 + 2500);
+  });
+
   it("gives up as pending after maxPolls", async () => {
     const f = vi
       .fn<typeof fetch>()

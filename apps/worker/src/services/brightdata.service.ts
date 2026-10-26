@@ -24,7 +24,10 @@ export const LINKEDIN_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  * every retry can cost a credit, so it must not time out early.
  */
 export const SCRAPE_TIMEOUT_MS = 150_000;
-/** Polling after a 202: 18 × 10 s = 3 minutes before giving up as `pending`. */
+/**
+ * Polling after a 202: at most 18 polls of 10 s, and no new poll starts once 3 minutes of
+ * polling have passed. Then the lookup returns `pending`.
+ */
 export const DEFAULT_MAX_POLLS = 18;
 export const DEFAULT_POLL_INTERVAL_MS = 10_000;
 
@@ -136,8 +139,14 @@ export async function lookupLinkedInProfile(
         raw: res.body,
       };
 
-    for (let i = 0; i < (cfg.maxPolls ?? DEFAULT_MAX_POLLS); i++) {
-      await clock.sleep(cfg.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
+    const maxPolls = cfg.maxPolls ?? DEFAULT_MAX_POLLS;
+    const interval = cfg.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    // One deadline for the whole polling phase, so slow or retried progress calls can't
+    // stretch it past maxPolls × interval. The initial scrape is not counted.
+    const deadline = clock.now() + maxPolls * interval;
+    for (let i = 0; i < maxPolls; i++) {
+      if (clock.now() + interval > deadline) break;
+      await clock.sleep(interval);
       const progress = await callProvider(ctx, {
         provider: "brightdata",
         endpoint: "/datasets/v3/progress",
