@@ -23,6 +23,11 @@
 - **Every PR gets reviewed by the bots, then by the agent (owner rule).** Review bots on the
   repo: **CodeRabbit** (`coderabbitai`) and **Macroscope** (the owner calls it "Microscope").
   After opening a PR:
+  0. Both bots must review. If Macroscope has not posted within about 5 minutes of opening
+     the PR, comment `@macroscope-app please review this PR.` (it may be set to manual
+     invocation). If it still does not answer, tell the owner it may not be installed on the
+     repo: macroscope.com > GitHub app > repository access > hygiene-v, and Settings > Repos >
+     Correctness = Always run. Never merge a code PR that no bot has reviewed.
   1. Wait for CI and both bots to finish (`gh pr checks <n> --watch`, then
      `gh pr view <n> --comments` and `gh api repos/niihhhall/hygiene-v/pulls/<n>/comments`).
   2. Read every bot finding. Fix the valid ones on the same branch with `pnpm check` green.
