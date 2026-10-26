@@ -72,7 +72,9 @@ to date after every piece of work (see `conventions.md`).
 - Already filled: API_TOKEN and the non-secret settings.
 - Filled and checked: DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`, LinkedIn people
-  profiles).
+  profiles). Bright Data free tier: 5,000 credits/month, 1 credit per profile, hard stop.
+  First live 1-profile test (2026-10-26) timed out at our 60 s client timeout; fix is in
+  MARKEYE-74 (longer timeout or async trigger + poll).
 - Empty: INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest Cloud), BOUNCER_API_KEY, EMAILABLE_API_KEY,
   KICKBOX_API_KEY, ZEROBOUNCE_API_KEY, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID, SENTRY_DSN,
   ATTIO_API_KEY, PARALLEL_API_KEY (only if Parallel gets enabled).
