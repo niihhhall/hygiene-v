@@ -46,7 +46,16 @@ no_valid_email → needs_enrichment → ready_for_phase_2 → manual_review.
 
 ## Out of scope
 
-Sending email, sequences, copywriting, reply classification, CRM sync, meeting booking.
+Sending email, sequences, copywriting, reply classification, meeting booking.
+
+## Planned additions (owner request, 2026-10-26)
+
+- **Sentry** error tracking for the whole system, with PII scrubbed (MARKEYE-94).
+- **Attio CRM**: one-way sync of reviewed leads. This changes the original "no CRM sync"
+  scope; decide details in ADR 0003 (MARKEYE-95) before building (MARKEYE-96).
+- **Open source**: the repo will become public (milestone M8: Open source release). Treat
+  every file, test, fixture and commit message as public: no real lead data, no secrets,
+  no customer names. Real leads stay only in git-ignored `data/*.csv`.
 ICP scoring and tiers are Phase 2 (`docs/PHASE_2_SCORING_NOTES.md`); score/tier columns stay
 `null` and `agents/lead-scoring.agent.ts` is a placeholder that is not wired in.
 
