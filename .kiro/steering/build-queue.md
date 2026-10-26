@@ -9,8 +9,12 @@ to date after every piece of work (see `conventions.md`).
   in Linear (MARKEYE-36 to 70 and 72).
 - M5: Testing & 10-lead dry run is at 89%. **MARKEYE-71, the gate for the 10-lead dry run, is
   In Review** and waits on owner approval.
-- M6: Live calibration & rollout: **MARKEYE-73 In Progress** (owner creating Neon project
-  `hygiene-v`, AWS US East 2). MARKEYE-74 to 78 Backlog.
+- M6: Live calibration & rollout: **MARKEYE-73 In Progress**. Neon project `hygiene-v`
+  (AWS US East 2, Postgres 18) created; DATABASE_URL (pooled, sslmode=require) is in
+  `.dev.vars`; `pnpm db:migrate` applied migration 0000 on 2026-10-26: all 7 tables exist,
+  0 rows. Next in 73: Airtable base, then load the 243 leads. MARKEYE-74 to 78 Backlog.
+- Do not run the repository contract test against this database: it TRUNCATEs every table.
+  It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
 - M7: Monitoring & CRM (new): MARKEYE-94 Sentry, MARKEYE-95 Attio scope decision (ADR 0003),
   MARKEYE-96 Attio sync (blocked by 95).
 - M8: Open source release (new): MARKEYE-97 license, MARKEYE-98 history audit, MARKEYE-99
