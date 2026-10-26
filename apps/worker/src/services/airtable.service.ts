@@ -152,25 +152,27 @@ export function createAirtableSink(
   };
 }
 
-/** Retry sweep: re-sync leads whose last sync failed or never ran (MARKEYE-65). */
-export async function sweepAirtable(
+export interface AirtableSyncSummary {
+  attempted: number;
+  synced: number;
+  failed: number;
+}
+
+/**
+ * Upserts the given leads in batches of 10 and records each lead's sync status, record id
+ * and sync time. Failures are counted and stored, never thrown.
+ */
+export async function syncLeadsToAirtable(
   cfg: AirtableConfig,
   repo: Repository,
+  leads: readonly LeadRow[],
   ctx: CallContext,
-  options: { limit?: number; clock?: Clock } = {},
-) {
-  const clock = options.clock ?? systemClock;
-  const limit = options.limit ?? 50;
-  const due = [
-    ...(await repo.listLeadsBySyncStatus("failed", limit)),
-    ...(await repo.listLeadsBySyncStatus("pending", limit)),
-  ]
-    .filter((l) => l.hygieneStatus === "complete")
-    .slice(0, limit);
+  clock: Clock = systemClock,
+): Promise<AirtableSyncSummary> {
   let synced = 0;
   let failed = 0;
-  for (let i = 0; i < due.length; i += AIRTABLE_BATCH_SIZE) {
-    const batch = due.slice(i, i + AIRTABLE_BATCH_SIZE);
+  for (let i = 0; i < leads.length; i += AIRTABLE_BATCH_SIZE) {
+    const batch = leads.slice(i, i + AIRTABLE_BATCH_SIZE);
     for (const r of await upsertAirtableBatch(cfg, batch, ctx, clock)) {
       const lead = batch.find((l) => l.leadId === r.leadId);
       if (!lead) continue;
@@ -187,5 +189,22 @@ export async function sweepAirtable(
       }
     }
   }
-  return { attempted: due.length, synced, failed };
+  return { attempted: leads.length, synced, failed };
+}
+
+/** Retry sweep: re-sync leads whose last sync failed or never ran (MARKEYE-65). */
+export async function sweepAirtable(
+  cfg: AirtableConfig,
+  repo: Repository,
+  ctx: CallContext,
+  options: { limit?: number; clock?: Clock } = {},
+): Promise<AirtableSyncSummary> {
+  const limit = options.limit ?? 50;
+  const due = [
+    ...(await repo.listLeadsBySyncStatus("failed", limit)),
+    ...(await repo.listLeadsBySyncStatus("pending", limit)),
+  ]
+    .filter((l) => l.hygieneStatus === "complete")
+    .slice(0, limit);
+  return syncLeadsToAirtable(cfg, repo, due, ctx, options.clock ?? systemClock);
 }

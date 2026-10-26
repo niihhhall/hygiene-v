@@ -1,0 +1,144 @@
+/**
+ * `pnpm hygiene:import` — load the lead CSV into Neon and Airtable without the Worker
+ * (MARKEYE-73). Runs the same import pipeline as csvImportWorkflow: parse → validate →
+ * normalize → dedupe → upsert. It does NOT start hygiene runs, so no LinkedIn or email
+ * checks happen and no credits are spent. Nothing sends email.
+ *
+ *   --limit N        only the first N CSV rows (default: all)
+ *   --no-airtable    load into Neon only
+ *   --csv <path>     default ../../data/cfo_leads_cleaned.csv
+ *
+ * Needs DATABASE_URL; Airtable sync also needs AIRTABLE_API_TOKEN and AIRTABLE_BASE_ID.
+ * Env is read from process.env, then apps/worker/.dev.vars (never printed). Safe to rerun:
+ * leads are upserted on lead_id and Airtable rows on lead_id. Prints counts only, no PII.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { createRepository } from "../src/db/client";
+import type { LeadRow } from "../src/db/schema";
+import { parseEnv } from "../src/lib/env";
+import { createLogger } from "../src/lib/logger";
+import { TokenBucket } from "../src/lib/rate-limit";
+import { sha256Hex, systemClock } from "../src/lib/utils";
+import { runCsvImport } from "../src/pipeline/csv-import";
+import { inlineSteps } from "../src/pipeline/lead-hygiene";
+import { buildServices } from "../src/pipeline/services";
+import { syncLeadsToAirtable } from "../src/services/airtable.service";
+import type { CallContext } from "../src/services/provider-client";
+
+/** Airtable allows 5 requests per second per base; stay under it. */
+const AIRTABLE_RPS = 4;
+
+const { values: args } = parseArgs({
+  options: {
+    limit: { type: "string" },
+    "no-airtable": { type: "boolean", default: false },
+    csv: { type: "string", default: "../../data/cfo_leads_cleaned.csv" },
+  },
+});
+
+function loadDevVars(): Record<string, string> {
+  const file = resolve(".dev.vars");
+  if (!existsSync(file)) return {};
+  return Object.fromEntries(
+    readFileSync(file, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#") && l.includes("="))
+      .map((l) => {
+        const i = l.indexOf("=");
+        return [
+          l.slice(0, i).trim(),
+          l
+            .slice(i + 1)
+            .trim()
+            .replace(/^"(.*)"$/, "$1"),
+        ];
+      }),
+  );
+}
+
+function parseLimit(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) throw new Error("--limit must be a positive integer");
+  return n;
+}
+
+async function main() {
+  const env = parseEnv({ ...loadDevVars(), ...process.env });
+  if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required (env or apps/worker/.dev.vars)");
+  const withAirtable = !args["no-airtable"];
+  if (withAirtable && !(env.AIRTABLE_API_TOKEN && env.AIRTABLE_BASE_ID))
+    throw new Error("AIRTABLE_API_TOKEN and AIRTABLE_BASE_ID are required (or pass --no-airtable)");
+  const limit = parseLimit(args.limit);
+
+  const repo = createRepository(env.DATABASE_URL);
+  const logger = createLogger({ level: env.LOG_LEVEL === "debug" ? "debug" : "warn" });
+  const s = buildServices(env, repo, logger);
+
+  const path = resolve(args.csv);
+  const csvText = readFileSync(path, "utf8");
+  const { row: imp, created } = await repo.createImport({
+    filename: basename(path),
+    csvText,
+    contentSha256: await sha256Hex(csvText),
+    options: { trigger_hygiene: false, ...(limit === undefined ? {} : { limit }) },
+  });
+
+  const result = await runCsvImport(s, imp.id, inlineSteps, () => Promise.resolve(0), {
+    triggerHygiene: false,
+    ...(limit === undefined ? {} : { limit }),
+  });
+  const sum = result.summary;
+  process.stdout.write(
+    `\nNeon import ${imp.id}${created ? "" : " (same file as an earlier import)"}\n` +
+      `  rows ${sum.total_rows} · new ${sum.inserted} · updated ${sum.updated} · ` +
+      `duplicates ${sum.duplicates} · invalid ${sum.invalid_rows}\n`,
+  );
+  for (const r of result.invalidRows)
+    process.stdout.write(
+      `  invalid row ${r.row_number}: ${r.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}\n`,
+    );
+
+  if (!withAirtable || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID) {
+    process.stdout.write("Airtable: skipped\n\n");
+    return;
+  }
+  const leads: LeadRow[] = [];
+  for (const id of result.leadIds) {
+    const lead = await repo.getLeadByLeadId(id);
+    if (lead) leads.push(lead);
+  }
+  // Airtable is a real API even when RUN_MODE is dry_run: nothing here is paid or verified.
+  const limiter = new TokenBucket({ ratePerSecond: AIRTABLE_RPS, clock: systemClock });
+  const ctx: CallContext = {
+    repo,
+    logger,
+    mode: "live",
+    clock: systemClock,
+    limiterFor: () => limiter,
+  };
+  const at = await syncLeadsToAirtable(
+    {
+      apiToken: env.AIRTABLE_API_TOKEN,
+      baseId: env.AIRTABLE_BASE_ID,
+      table: env.AIRTABLE_TABLE_NAME,
+    },
+    repo,
+    leads,
+    ctx,
+  );
+  process.stdout.write(
+    `Airtable: ${at.synced} synced · ${at.failed} failed (of ${at.attempted})\n` +
+      (at.failed ? "  failed rows stay airtable_sync_status=failed; rerun this command\n" : "") +
+      "\n",
+  );
+  if (at.failed) process.exitCode = 1;
+}
+
+main().catch((error: unknown) => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+});

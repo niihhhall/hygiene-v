@@ -6,6 +6,7 @@ import {
   SYSTEM_OWNED_FIELDS,
   createAirtableSink,
   sweepAirtable,
+  syncLeadsToAirtable,
   toAirtableFields,
   upsertAirtableBatch,
 } from "../../src/services/airtable.service";
@@ -147,5 +148,33 @@ describe("Airtable sync", () => {
       airtableRecordId: "rec_L-3",
     });
     expect((await repo.getLeadByLeadId("L-11"))?.airtableSyncStatus).toBe("failed");
+  });
+
+  it("syncs freshly imported leads regardless of hygiene status and records failures", async () => {
+    let call = 0;
+    const f = vi.fn<typeof fetch>((_u, init) => {
+      call++;
+      if (call > 2) return Promise.resolve(json(422, { error: "INVALID_VALUE" }));
+      const body = JSON.parse(init?.body as string) as {
+        records: { fields: { lead_id: string } }[];
+      };
+      return Promise.resolve(
+        json(200, {
+          records: body.records.map((r) => ({ id: `rec_${r.fields.lead_id}`, fields: r.fields })),
+        }),
+      );
+    });
+    const { repo, ctx, clock } = setup(f);
+    const leads = [];
+    for (let i = 0; i < 23; i++)
+      leads.push((await repo.upsertLead(normalizedLead({ lead_id: `N-${i}` }))).lead);
+    const out = await syncLeadsToAirtable(cfg, repo, leads, ctx, clock);
+    expect(out).toEqual({ attempted: 23, synced: 20, failed: 3 });
+    expect(await repo.getLeadByLeadId("N-0")).toMatchObject({
+      hygieneStatus: "pending",
+      airtableSyncStatus: "synced",
+      airtableRecordId: "rec_N-0",
+    });
+    expect((await repo.getLeadByLeadId("N-22"))?.airtableSyncStatus).toBe("failed");
   });
 });

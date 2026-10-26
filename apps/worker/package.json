@@ -10,6 +10,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "hygiene:inspect": "tsx scripts/inspect-csv.ts",
+    "hygiene:import": "tsx scripts/import-leads.ts",
     "hygiene:sample": "tsx scripts/hygiene-sample.ts",
     "hygiene:patterns": "tsx scripts/hygiene-patterns.ts"
   },
