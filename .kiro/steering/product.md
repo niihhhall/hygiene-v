@@ -1,4 +1,4 @@
-# Product — what hygiene-v is (read by all Kiro agents)
+# Product: what hygiene-v is (read by all Kiro agents)
 
 ## One line
 
@@ -9,7 +9,7 @@ firm owners and turn it into a verified, review-ready list. **It never sends ema
 
 - Owner/operator: Nihal Mishra (non-technical; plain-language replies, short).
 - Linear: workspace `markeye`, team `MARKEYE`, project `P-MARKEYE-6`
-  "Phase 1 (Lead Hygiene & Verification)". Issues MARKEYE-36 … MARKEYE-78.
+  "Lead Hygiene & Verification" (status In Progress). Issues MARKEYE-36 … MARKEYE-78.
 - GitHub: `niihhhall/hygiene-v`.
 
 ## Pipeline (per lead)

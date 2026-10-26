@@ -13,8 +13,13 @@
 
 ## Workflow
 
-- One branch per Linear issue: `markeye-<num>-<slug>`. Land changes through a PR into `main`
-  and never push to main directly. The PR template pre-fills `Fixes MARKEYE-`.
+- **Docs go straight to main, code goes through a PR (owner rule).**
+  - Only `.md` files or other documents changed (README, docs/, tasks/, `.kiro/steering/`):
+    commit and push directly to `main`. No branch, no PR.
+  - Any code changed (`.ts`, `.js`, `.ps1`, `.sql`, config such as `package.json`,
+    `wrangler.toml`, CI files): use a branch `markeye-<num>-<slug>` and open a PR into `main`.
+    The PR template pre-fills `Fixes MARKEYE-`.
+  - A change that touches both: push the doc part to `main`, put the code part in a PR.
 - Commits use conventional style with a scope and the issue id:
   `feat(agents): … (MARKEYE-54)`. Scopes in use: agents, services, pipeline, api, db,
   inngest, scripts, test, ci, docs, chore.

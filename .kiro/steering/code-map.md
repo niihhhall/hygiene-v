@@ -1,4 +1,4 @@
-# Code map — where everything lives
+# Code map: where everything lives
 
 All paths are relative to the repo root. `src/` below means `apps/worker/src/`.
 

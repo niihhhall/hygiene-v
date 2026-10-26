@@ -1,4 +1,4 @@
-# Build — stack, commands, environment, deploy
+# Build: stack, commands, environment, deploy
 
 ## Stack
 

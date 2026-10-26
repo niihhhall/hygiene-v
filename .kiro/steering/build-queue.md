@@ -1,4 +1,4 @@
-# Build queue — where we are, what's next
+# Build queue: where we are, what's next
 
 Snapshot on 2026-10-26. Linear and git are the source of truth. Keep this file and Linear up
 to date after every piece of work (see `conventions.md`).
@@ -15,6 +15,10 @@ to date after every piece of work (see `conventions.md`).
   text and topics are set.
 - PR #1 also merged (only added `docs/TRACKING.md`; its old steering files were replaced).
 - `apps/worker/.dev.vars` is laid out with a paste spot and a "where to find it" note for every key.
+- Linear project renamed "Lead Hygiene & Verification", status In Progress. Milestones use
+  `M1: Foundation` style names (no dashes); `tasks/plan.md` and `scripts/linear-sync.ps1` match.
+- Linear app user `markeye-bot` exists (OAuth app). Not connected to the repo yet; see
+  "Waiting on owner".
 
 ## Next, in order
 
@@ -34,6 +38,9 @@ to date after every piece of work (see `conventions.md`).
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
 
 - Approval of the 10-lead dry run (MARKEYE-71).
+- PR #4: `scripts/linear-sync.ps1` reads the new `M1: Foundation` milestone names. Needs
+  merging before the sync script is used again.
+- markeye-bot: owner decides how to connect it (bot posts the updates so they reach his inbox).
 - Already filled: API_TOKEN and the non-secret settings.
 - Empty: DATABASE_URL (Neon), INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest Cloud),
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (Bright Data LinkedIn people-profiles dataset),
