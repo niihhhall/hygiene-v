@@ -17,6 +17,19 @@ import { callProvider, type CallContext } from "./provider-client";
 
 const BASE = "https://api.brightdata.com/datasets/v3";
 export const LINKEDIN_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * The synchronous scrape holds the request open for about a minute before it answers with
+ * records or a 202 + snapshot_id. A 60 s client timeout cut it off just before that answer
+ * (first live test, 2026-10-26), so leave a wide margin. A timed-out scrape is retried and
+ * every retry can cost a credit, so it must not time out early.
+ */
+export const SCRAPE_TIMEOUT_MS = 150_000;
+/**
+ * Polling after a 202: at most 18 polls of 10 s, and no new poll starts once 3 minutes of
+ * polling have passed. Then the lookup returns `pending`.
+ */
+export const DEFAULT_MAX_POLLS = 18;
+export const DEFAULT_POLL_INTERVAL_MS = 10_000;
 
 /** Lenient view of one dataset record; unknown fields pass through untouched. */
 export const BrightDataProfileRecordSchema = z
@@ -102,7 +115,7 @@ export async function lookupLinkedInProfile(
       payload: { datasetId: cfg.datasetId, url: profileUrl },
       cacheTtlMs: LINKEDIN_CACHE_TTL_MS,
       force: options.force ?? false,
-      timeoutMs: 60_000,
+      timeoutMs: SCRAPE_TIMEOUT_MS,
       // A 202 "still running" body is not a result and must not be cached.
       isCacheable: (body) => snapshotIdOf(body) === null && parseRecords(body).length > 0,
     });
@@ -126,8 +139,14 @@ export async function lookupLinkedInProfile(
         raw: res.body,
       };
 
-    for (let i = 0; i < (cfg.maxPolls ?? 6); i++) {
-      await clock.sleep(cfg.pollIntervalMs ?? 10_000);
+    const maxPolls = cfg.maxPolls ?? DEFAULT_MAX_POLLS;
+    const interval = cfg.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    // One deadline for the whole polling phase, so slow or retried progress calls can't
+    // stretch it past maxPolls × interval. The initial scrape is not counted.
+    const deadline = clock.now() + maxPolls * interval;
+    for (let i = 0; i < maxPolls; i++) {
+      if (clock.now() + interval > deadline) break;
+      await clock.sleep(interval);
       const progress = await callProvider(ctx, {
         provider: "brightdata",
         endpoint: "/datasets/v3/progress",
