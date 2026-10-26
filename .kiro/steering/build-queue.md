@@ -38,6 +38,8 @@ to date after every piece of work (see `conventions.md`).
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
 
 - Approval of the 10-lead dry run (MARKEYE-71).
+- Review bots installed on GitHub: CodeRabbit and Macroscope. Every PR goes through them
+  (see `conventions.md`).
 - PR #4: `scripts/linear-sync.ps1` reads the new `M1: Foundation` milestone names. Needs
   merging before the sync script is used again.
 - markeye-bot: owner decides how to connect it (bot posts the updates so they reach his inbox).

@@ -20,6 +20,17 @@
     `wrangler.toml`, CI files): use a branch `markeye-<num>-<slug>` and open a PR into `main`.
     The PR template pre-fills `Fixes MARKEYE-`.
   - A change that touches both: push the doc part to `main`, put the code part in a PR.
+- **Every PR gets reviewed by the bots, then by the agent (owner rule).** Review bots on the
+  repo: **CodeRabbit** (`coderabbitai`) and **Macroscope** (the owner calls it "Microscope").
+  After opening a PR:
+  1. Wait for CI and both bots to finish (`gh pr checks <n> --watch`, then
+     `gh pr view <n> --comments` and `gh api repos/niihhhall/hygiene-v/pulls/<n>/comments`).
+  2. Read every bot finding. Fix the valid ones on the same branch with `pnpm check` green.
+     For any you disagree with, reply on the thread with a one-line reason. Never ignore one.
+  3. Do your own review of the diff as well (correctness, CONSTRAINTS.md, no secrets, no PII).
+  4. Push fixes, wait for CI and the bots again, and repeat until nothing valid is left.
+  5. Tell the owner in plain words what the bots found and what was fixed. Merge when the
+     owner has asked for it, then update Linear and `build-queue.md`.
 - Commits use conventional style with a scope and the issue id:
   `feat(agents): … (MARKEYE-54)`. Scopes in use: agents, services, pipeline, api, db,
   inngest, scripts, test, ci, docs, chore.
