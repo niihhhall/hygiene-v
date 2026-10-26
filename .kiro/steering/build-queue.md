@@ -12,7 +12,11 @@ to date after every piece of work (see `conventions.md`).
 - M6: Live calibration & rollout: **MARKEYE-73 In Progress**. Neon project `hygiene-v`
   (AWS US East 2, Postgres 18) created; DATABASE_URL (pooled, sslmode=require) is in
   `.dev.vars`; `pnpm db:migrate` applied migration 0000 on 2026-10-26: all 7 tables exist,
-  0 rows. Next in 73: Airtable base, then load the 243 leads. MARKEYE-74 to 78 Backlog.
+  0 rows. Airtable base "Lead Hygiene List" (`appI9npRI1SSf30dm`), table `Leads`: token and
+  base id in `.dev.vars`; meta API check on 2026-10-26 found all 22 fields with the right
+  names and types (19 system-owned, 3 reviewer-owned). Omni added stray select options
+  (for example Connected, Pending, Tier 1, Call); harmless, owner may delete them. Only the
+  default Grid view exists. Next in 73: load the 243 leads. MARKEYE-74 to 78 Backlog.
 - Do not run the repository contract test against this database: it TRUNCATEs every table.
   It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
 - M7: Monitoring & CRM (new): MARKEYE-94 Sentry, MARKEYE-95 Attio scope decision (ADR 0003),
