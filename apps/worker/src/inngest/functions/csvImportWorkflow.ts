@@ -7,12 +7,16 @@ import { runCsvImport } from "../../pipeline/csv-import";
 import type { HygieneServices } from "../../pipeline/services";
 import { sweepAirtable } from "../../services/airtable.service";
 import { CsvImportEventSchema, EVENTS, eventIds } from "../client";
-import { inngestSteps } from "./leadHygieneWorkflow";
+import { inngestSteps, reportFunctionFailure } from "./leadHygieneWorkflow";
 
 /** Inngest accepts large sendEvent batches, but chunking keeps each step payload small. */
 const FAN_OUT_CHUNK = 100;
 
-export function createCsvImportWorkflow(inngest: Inngest, services: () => HygieneServices) {
+export function createCsvImportWorkflow(
+  inngest: Inngest,
+  env: AppEnv,
+  services: () => HygieneServices,
+) {
   return inngest.createFunction(
     {
       id: "csv-import-workflow",
@@ -20,6 +24,7 @@ export function createCsvImportWorkflow(inngest: Inngest, services: () => Hygien
       retries: 2,
       concurrency: [{ limit: 1 }],
       triggers: [{ event: EVENTS.csvImportRequested }],
+      onFailure: reportFunctionFailure("csv-import-workflow", env.RUN_MODE),
     },
     async ({ event, step }) => {
       const data = CsvImportEventSchema.parse(event.data);
@@ -63,6 +68,7 @@ export function createAirtableRetrySweep(
       name: "Airtable retry sweep",
       retries: 1,
       triggers: [{ cron: "*/30 * * * *" }],
+      onFailure: reportFunctionFailure("airtable-retry-sweep", env.RUN_MODE),
     },
     async ({ step }) => {
       if (!env.airtableEnabled || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID)
