@@ -67,6 +67,8 @@ to date after every piece of work (see `conventions.md`).
 - Go-ahead to merge PR #4.
 - Answers for MARKEYE-95 (Attio scope) and MARKEYE-97 (license: MIT, Apache 2.0 or AGPL).
 - markeye-bot: Client ID and Client secret, to post updates as the bot.
+- Parallel.ai: owner decided to use it (2026-10-26, ~80k credits) for missing LinkedIn
+  profiles and email research. New task MARKEYE-102. Needs PARALLEL_API_KEY.
 - Already filled: API_TOKEN and the non-secret settings.
 - Empty: DATABASE_URL (Neon), INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest Cloud),
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID, BOUNCER_API_KEY, EMAILABLE_API_KEY,
