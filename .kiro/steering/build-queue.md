@@ -9,7 +9,8 @@ to date after every piece of work (see `conventions.md`).
   in Linear (MARKEYE-36 to 70 and 72).
 - M5: Testing & 10-lead dry run is at 89%. **MARKEYE-71, the gate for the 10-lead dry run, is
   In Review** and waits on owner approval.
-- M6: Live calibration & rollout (MARKEYE-73 to 78) is all Backlog.
+- M6: Live calibration & rollout: **MARKEYE-73 In Progress** (owner creating Neon project
+  `hygiene-v`, AWS US East 2). MARKEYE-74 to 78 Backlog.
 - M7: Monitoring & CRM (new): MARKEYE-94 Sentry, MARKEYE-95 Attio scope decision (ADR 0003),
   MARKEYE-96 Attio sync (blocked by 95).
 - M8: Open source release (new): MARKEYE-97 license, MARKEYE-98 history audit, MARKEYE-99
