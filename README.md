@@ -1,100 +1,107 @@
-# hygiene-v — Markeye Lead Hygiene & Verification (Phase 1)
+<div align="center">
 
-Turns a cleaned CSV of fractional-CFO / CPA / bookkeeping leads into a hygiene-ready list:
+# Markeye Lead Hygiene
 
+### Turn a messy lead list into people you can actually reach.
+
+![Version](https://img.shields.io/badge/version-0.1.0-2563eb)
+![Status](https://img.shields.io/badge/status-Phase%201-16a34a)
+![Sends email](https://img.shields.io/badge/sends%20email-never-dc2626)
+
+</div>
+
+---
+
+## What this is
+
+Markeye Lead Hygiene takes a list of business leads and cleans it up before anyone reaches out.
+
+It checks that each person is real, finds their correct work email, and confirms that the email
+works. Then it gives every lead one clear label that tells you what to do next.
+
+You start with a list full of guesses. You finish with a list you can trust.
+
+## Who it is for
+
+Teams that sell to small professional firms and want to start conversations with the right
+people. Our first list is 243 finance leaders in the United States:
+
+- Fractional CFOs
+- Owners and partners of CPA firms
+- Owners of bookkeeping firms
+
+## The problem it solves
+
+Lead lists look complete, but most of them are not ready to use.
+
+- **Emails are hidden.** Many lists show only the first letter, such as `j****@firm.com`.
+- **Contacts go stale.** People change jobs, and old profiles stay online.
+- **Bad emails cost you.** Messages that bounce hurt your reputation and waste your time.
+- **Checking by hand is slow.** Looking up hundreds of people one by one takes days.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Your lead list] --> B[Tidy up<br/>every record]
+    B --> C[Confirm the<br/>person is real]
+    C --> D[Find their<br/>work email]
+    D --> E[Check the<br/>email works]
+    E --> F[Label the<br/>next step]
+    F --> G[Your review<br/>dashboard]
 ```
-normalize → LinkedIn check (Bright Data) → reconstruct masked emails → verify
-(Bouncer → Emailable → Kickbox → ZeroBounce failover) → next_action → Neon → Airtable
-```
 
-Neon Postgres is the source of truth; Airtable is the review dashboard. **Nothing in this repo
-sends email.** ICP scoring/tiers are deferred to Phase 2 (`docs/PHASE_2_SCORING_NOTES.md`).
+1. **Tidy up.** Names, companies and links are cleaned so every record looks the same.
+   Duplicates are removed.
+2. **Confirm the person is real.** We check that their LinkedIn profile exists. If we cannot
+   tell for sure, we say so instead of guessing.
+3. **Find the email.** When the email is hidden, we work out the likely addresses from the
+   person's name and company, such as `jane@` or `jane.doe@`.
+4. **Check the email works.** Each address is checked by trusted email checking services. If
+   one service is busy, the next one takes over.
+5. **Label the next step.** Every lead gets one clear outcome.
+6. **Review.** Results appear in a simple dashboard where your team can look them over.
 
-| Doc | What it covers |
+## What you get
+
+| Label | What it means for you |
 |---|---|
-| [docs/PHASE_1_SPEC.md](docs/PHASE_1_SPEC.md) | Behavior of every agent and workflow |
-| [docs/API_CONTRACTS.md](docs/API_CONTRACTS.md) | HTTP API and Inngest events |
-| [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) | Tables and indexes |
-| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Import, 10-lead runs, failures, reruns, deploy |
-| [docs/CONSTRAINTS.md](docs/CONSTRAINTS.md) | Quality bar enforced in CI |
-| [docs/adr/](docs/adr/) | Why the verifier chain replaced Reacher; Airtable field ownership |
+| **Ready** | Real person, one working email. Good to go. |
+| **Needs a closer look** | More than one email works, or the company accepts every email. A person decides. |
+| **Needs more research** | We could not confirm enough yet. Worth a second pass. |
+| **No working email** | Every address we found failed. Saves you a bounce. |
+| **Do not contact** | They already said they are not interested. We respect that. |
 
-## Repository layout
+## How it helps you
 
-```
-apps/worker/            Cloudflare Worker (API + Inngest functions)
-  src/agents/           normalizer, linkedin, email-reconstruction, email-verification, hygiene-outcome
-  src/services/         provider gateway + adapters (Bright Data, Parallel, 4 verifiers, Airtable), CSV
-  src/pipeline/         runtime-agnostic workflow cores (used by Inngest and the CLI)
-  src/inngest/          Inngest client and functions
-  src/api/              Hono API
-  src/db/               Drizzle schema, Neon client, repository (Drizzle + in-memory)
-  drizzle/              SQL migrations
-  scripts/              hygiene:sample, hygiene:inspect, hygiene:patterns
-packages/shared/        Zod schemas, status constants, small utils
-data/                   lead CSV (git-ignored — real PII)
-```
+- **Reach real people.** You only contact leads we could confirm.
+- **Protect your reputation.** Fewer bounced emails keep your messages out of spam folders.
+- **Save hours.** Work that took days of manual checking now happens on its own.
+- **Spend less.** We test what works on a small group first, then use that on the rest.
+- **Stay in control.** Anything uncertain goes to a person. Nothing is guessed in silence.
 
-## Requirements
+## Our promises
 
-- Node.js ≥ 20.19 (developed on 24), pnpm 10 (`corepack enable`)
-- For live runs: a Neon project, Inngest account, Bright Data token + LinkedIn people dataset
-  id, at least one verifier key (Bouncer / Emailable / Kickbox / ZeroBounce), optionally
-  Airtable and Parallel. Docker is **not** required (tests use in-process Postgres via PGlite).
+- **It never sends email.** This product only checks. Your outreach stays in your hands.
+- **Small steps first.** We always try 10 leads before the full list, and each step needs
+  approval.
+- **Your data stays private.** Lead details are never shared in public or stored in the open.
+- **Respect for past replies.** People who said no are left alone.
 
-## Local setup
+## Where we are
 
-```powershell
-pnpm install
-pnpm check                      # typecheck + lint + format + 400+ tests
-```
+- [x] **Phase 1: Clean and verify.** Tidy the list, confirm people, find and check emails.
+- [ ] Practice run on 10 leads, then a real run on those same 10.
+- [ ] Run the rest of the list using what the first 10 taught us.
+- [ ] **Phase 2: Find the best fits.** Score each lead by how well they match who we want to
+      reach.
 
-Put the lead CSV at `data/cfo_leads_cleaned.csv`, then — no secrets needed:
+## Learn more
 
-```powershell
-pnpm hygiene:inspect                                  # counts only: rows, invalid, duplicates, statuses
-pnpm hygiene:sample -- --limit 10 --mode dry_run      # full pipeline on 10 leads with fixtures
-pnpm hygiene:sample -- --limit 10 --masked-only --details
-```
+Building or running this project? See the [developer guide](docs/DEVELOPMENT.md).
 
-Dry run uses deterministic fixtures in each provider's native response format, makes no network
-calls, spends no credits and stores nothing. **Its verification results are not real.**
+<div align="center">
 
-### Running the Worker locally
+**Markeye** · Clean lists. Real people. Better conversations.
 
-```powershell
-Copy-Item .env.example apps/worker/.dev.vars          # fill in what you have; git-ignored
-# set DATABASE_URL to a Neon *branch*, API_TOKEN to a random value, INNGEST_DEV=1
-pnpm db:migrate                                       # needs $env:DATABASE_URL
-pnpm dev                                              # wrangler dev on :8787
-npx inngest-cli@latest dev -u http://localhost:8787/api/inngest   # second terminal
-```
-
-`GET http://localhost:8787/api/health` with `Authorization: Bearer <API_TOKEN>` shows which
-providers are configured (booleans only — never values).
-
-## Deployment
-
-```powershell
-cd apps/worker
-npx wrangler secret put API_TOKEN            # repeat for each secret in .env.example
-npx wrangler secret put DATABASE_URL
-npx wrangler secret put INNGEST_EVENT_KEY
-npx wrangler secret put INNGEST_SIGNING_KEY
-# …provider keys…
-npx wrangler deploy
-```
-
-Then add the app in Inngest Cloud with URL `https://<worker>.workers.dev/api/inngest`, set
-`RUN_MODE` to `live` only after the 10-lead review (see the runbook), and confirm
-`/api/health` reports `status: ok`.
-
-## Security notes
-
-- Every API route except the minimal `/api/health` requires `Authorization: Bearer <API_TOKEN>`;
-  without `API_TOKEN` configured the API refuses all requests. `/api/inngest` is verified with
-  the Inngest signing key.
-- Secrets live only in Wrangler secrets / `.dev.vars`. Logs redact keys and mask email
-  addresses; provider URLs and headers (which can carry keys) are never stored.
-- Enabling Parallel sends lead name, company and LinkedIn URL to Parallel.ai; all verifiers
-  receive candidate email addresses. Keep `PARALLEL_ENABLED=false` unless that is acceptable.
+</div>

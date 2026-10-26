@@ -1,47 +1,32 @@
-# Project Conventions (read by all Kiro agents)
+# Conventions and hard rules
 
-These conventions apply to every Kiro agent working on `hygiene-v`, whether in the
-Kiro IDE (laptop) or Kiro Web. Follow them so work stays consistent across agents.
+## Rules that never bend
 
-## Project shape
+- Nothing sends email: no SMTP and no send API. If anything looks like sending, stop and report it.
+- `dry_run` is the default. Never run `live` without the owner's approval for that exact step.
+- Never commit, print or paste `data/*.csv`, `.dev.vars` or `.env`. They hold PII and secrets.
+  Refer to secrets by key name only.
+- Quality bar is `docs/CONSTRAINTS.md`. Never lower a threshold or add `@ts-ignore`, `as any`,
+  `.skip`/`.only`, or an `eslint-disable` without an inline reason.
+- Parse every external input and output with Zod at the boundary. Unknown provider shapes are
+  `TODO(confirm-schema)` with lenient parsing, never stubs.
 
-- pnpm monorepo (`pnpm@10.33.0`), Node `>=20.19`, ESM (`"type": "module"`).
-- Strict TypeScript, ESLint, Prettier, Vitest.
-- Packages live under `packages/*`; apps under `apps/*` (currently `apps/worker`).
+## Workflow
 
-## Before committing
+- One branch per Linear issue: `markeye-<num>-<slug>`. Land changes through a PR into `main`
+  and never push to main directly. The PR template pre-fills `Fixes MARKEYE-`.
+- Commits use conventional style with a scope and the issue id:
+  `feat(agents): … (MARKEYE-54)`. Scopes in use: agents, services, pipeline, api, db,
+  inngest, scripts, test, ci, docs, chore.
+- Run `pnpm check` before every commit. If behavior changed, also run the 10-lead dry run.
+- Move Linear issues with `scripts/linear-status.ps1` or the Linear MCP, and keep
+  `build-queue.md` in step with Linear.
 
-Run the full gate and make sure it passes:
+## Code style
 
-```bash
-pnpm check   # typecheck + lint + format:check + test
-```
-
-Individual scripts: `pnpm typecheck`, `pnpm lint` (`pnpm lint:fix` to autofix),
-`pnpm format` / `pnpm format:check`, `pnpm test`.
-
-## Commit messages
-
-- Conventional-commit style with a scope: `feat(agents): ...`, `fix(agents): ...`,
-  `feat(services): ...`, `feat(db): ...`, `ci: ...`, `docs: ...`, `chore: ...`.
-- Reference the Linear issue id(s) in parentheses at the end:
-  `feat(agents): email verification ... (MARKEYE-54, MARKEYE-55)`.
-
-## Branches & PRs
-
-- One branch per task, named from the Linear id and a short slug:
-  `markeye-57-some-slug`.
-- Keep `main` clean and releasable; land work through PRs.
-
-## Secrets & data
-
-- `data/*.csv` holds real lead PII and is git-ignored — never commit it.
-- Secret scanning runs in CI (gitleaks). Keep test keys obviously fake so they don't
-  resemble real credentials.
-
-## Scope reminder (Phase 1)
-
-In scope: normalize → LinkedIn validation → email reconstruction → email verification →
-next action. ICP scoring and tiers are deferred to Phase 2 (`docs/PHASE_2_SCORING_NOTES.md`). Neon Postgres is source of truth; Airtable is the
-review dashboard. Out of scope: sending email, sequences, copywriting, reply
-classification, CRM sync, meeting booking.
+- Agents hold the decision logic and get their dependencies injected (repo, chain, ctx, clock).
+  Put I/O in services.
+- Upsert everywhere. Steps must be safe to rerun. Pipeline step outputs are small JSON
+  values, because Inngest serializes them.
+- Tests assert observable behavior (outputs, stored rows, events), not internals.
+- Use the injected `Clock`, not `Date.now()`, in code that tests drive.

@@ -1,0 +1,57 @@
+# Product — what hygiene-v is (read by all Kiro agents)
+
+## One line
+
+Markeye Phase 1: take a lead CSV of 243 US fractional CFOs, CPA firm owners and bookkeeping
+firm owners and turn it into a verified, review-ready list. **It never sends email.**
+
+## Who
+
+- Owner/operator: Nihal Mishra (non-technical; plain-language replies, short).
+- Linear: workspace `markeye`, team `MARKEYE`, project `P-MARKEYE-6`
+  "Phase 1 (Lead Hygiene & Verification)". Issues MARKEYE-36 … MARKEYE-78.
+- GitHub: `niihhhall/hygiene-v`.
+
+## Pipeline (per lead)
+
+normalize → LinkedIn existence check (Bright Data) → reconstruct masked emails from name
+patterns → verify candidates through Bouncer → Emailable → Kickbox → ZeroBounce →
+decide `next_action` → persist to Neon → sync review fields to Airtable.
+
+## The data
+
+- `data/cfo_leads_cleaned.csv` (git-ignored PII). 243 rows, no duplicate ids.
+- 234 emails masked as `x****@domain` (only the first initial is known), 9 full emails.
+- 9 leads have prior replies (hot_lead 2, not_interested 3, out_of_office 3, email_changed 1).
+- Every lead has its own domain, so the domain cache only helps within a lead.
+
+## Rules that define the product
+
+- Promotion: a lead gets `verified_email` only if exactly one candidate is `safe`, it is not a
+  role address (info@, hello@ …), and it starts with the masked first initial.
+- A verifier verdict is final. Failover to the next provider only when a provider is
+  unavailable (429/5xx/timeout after retries, auth, out of credits).
+- LinkedIn `linkedin_not_found` only on an explicit not-found code; blocks, rate limits and
+  timeouts are `linkedin_unknown`.
+- Credits: 550 free across the four verifiers; hard stop `VERIFICATION_CREDIT_BUDGET=500`.
+- Rollout is gated by the owner, in order: 10-lead dry run → live calibration on 10 leads
+  (`exhaustive`, ~50 credits) → pattern report review → remaining 233 in `learned_order`.
+
+## Outcomes
+
+`email_status`: verified · multiple_valid_manual_review · catch_all_manual_review ·
+no_valid_email · verification_deferred.
+`next_action` (first match wins, `agents/hygiene-outcome.agent.ts`): exclude → manual_review →
+no_valid_email → needs_enrichment → ready_for_phase_2 → manual_review.
+
+## Out of scope
+
+Sending email, sequences, copywriting, reply classification, CRM sync, meeting booking.
+ICP scoring and tiers are Phase 2 (`docs/PHASE_2_SCORING_NOTES.md`); score/tier columns stay
+`null` and `agents/lead-scoring.agent.ts` is a placeholder that is not wired in.
+
+## Source documents
+
+Spec `docs/PHASE_1_SPEC.md` · API `docs/API_CONTRACTS.md` · schema `docs/DATABASE_SCHEMA.md` ·
+runbook `docs/RUNBOOK.md` · quality bar `docs/CONSTRAINTS.md` · decisions `docs/adr/` ·
+task plan `tasks/plan.md`. When these disagree with code, read the code and flag the gap.
