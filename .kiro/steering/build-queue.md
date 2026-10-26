@@ -16,7 +16,12 @@ to date after every piece of work (see `conventions.md`).
   base id in `.dev.vars`; meta API check on 2026-10-26 found all 22 fields with the right
   names and types (19 system-owned, 3 reviewer-owned). Omni added stray select options
   (for example Connected, Pending, Tier 1, Call); harmless, owner may delete them. Only the
-  default Grid view exists. Next in 73: load the 243 leads. MARKEYE-74 to 78 Backlog.
+  default Grid view exists. **2026-10-26: all 243 leads loaded** into Neon (0 invalid, 0
+  duplicates) and Airtable (243 rows, 243 unique lead_id, all `airtable_sync_status=synced`).
+  No LinkedIn or email checks run yet. The import script (`hygiene:import`, branch
+  `markeye-73-import-leads`, not yet a PR) is slow (~2 s per Neon query, ~30 min for 243)
+  and stopped once on a dropped DB query; PR must batch writes and retry. MARKEYE-74 to 78
+  Backlog.
 - Do not run the repository contract test against this database: it TRUNCATEs every table.
   It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
 - M7: Monitoring & CRM (new): MARKEYE-94 Sentry, MARKEYE-95 Attio scope decision (ADR 0003),
