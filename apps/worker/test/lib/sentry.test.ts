@@ -1,24 +1,54 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "../../src/lib/env";
-import { reportError, scrubEvent, sentryOptions } from "../../src/lib/sentry";
+import { getFinalOptions } from "../helpers/sentry-final-options";
+import {
+  NO_REQUEST_DATA,
+  SENTRY_DISABLED,
+  reportError,
+  scrubEvent,
+  sentryOptions,
+  sentryOptionsFromRawEnv,
+} from "../../src/lib/sentry";
 import { reportFunctionFailure } from "../../src/inngest/functions/leadHygieneWorkflow";
 
 const DSN = "https://publickey@o0.ingest.sentry.io/0";
 
 describe("sentryOptions", () => {
   it("is off without a DSN and always off in test mode", () => {
-    expect(sentryOptions(parseEnv({}))).toBeUndefined();
-    expect(sentryOptions(parseEnv({ SENTRY_DSN: DSN, RUN_MODE: "test" }))).toBeUndefined();
+    expect(sentryOptions(parseEnv({}))).toEqual(SENTRY_DISABLED);
+    expect(sentryOptions(parseEnv({ SENTRY_DSN: DSN, RUN_MODE: "test" }))).toEqual(SENTRY_DISABLED);
   });
 
-  it("turns on with a DSN, errors only, environment from the run mode by default", () => {
-    expect(sentryOptions(parseEnv({ SENTRY_DSN: DSN }))).toMatchObject({
+  // The SDK merges our options with the raw Worker env; it must not turn Sentry back on
+  // with the raw DSN and without our scrubbing hooks (Macroscope + CodeRabbit, PR #6).
+  it.each([
+    ["test mode", { SENTRY_DSN: DSN, RUN_MODE: "test" }],
+    ["invalid env", { SENTRY_DSN: DSN, RUN_MODE: "bogus" }],
+  ])("stays off after the SDK merges the raw env (%s)", (_name, raw) => {
+    const final = getFinalOptions(sentryOptionsFromRawEnv(raw), raw);
+    expect(final).toMatchObject({ enabled: false, dsn: "" });
+  });
+
+  it("turns on with a DSN, errors only, no request data, environment from the run mode", () => {
+    const raw = { SENTRY_DSN: DSN };
+    const final = getFinalOptions(sentryOptionsFromRawEnv(raw), raw);
+    expect(final).toMatchObject({
       dsn: DSN,
       environment: "dry_run",
       tracesSampleRate: 0,
+      dataCollection: NO_REQUEST_DATA,
+    });
+    expect(final.enabled).not.toBe(false);
+    expect(typeof final.beforeSend).toBe("function");
+    expect(NO_REQUEST_DATA).toEqual({
+      userInfo: false,
+      cookies: false,
+      httpHeaders: false,
+      httpBodies: [],
+      urlQueryParams: false,
     });
     expect(
-      sentryOptions(parseEnv({ SENTRY_DSN: DSN, SENTRY_ENVIRONMENT: "development" }))?.environment,
+      sentryOptions(parseEnv({ SENTRY_DSN: DSN, SENTRY_ENVIRONMENT: "development" })).environment,
     ).toBe("development");
   });
 });

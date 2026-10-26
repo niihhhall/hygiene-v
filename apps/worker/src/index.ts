@@ -16,7 +16,7 @@ import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkfl
 import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
 import { createLogger } from "./lib/logger";
-import { sentryOptions } from "./lib/sentry";
+import { sentryOptionsFromRawEnv } from "./lib/sentry";
 import { buildServices } from "./pipeline/services";
 
 function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Response> {
@@ -100,10 +100,4 @@ const worker: ExportedHandler<Record<string, unknown>> = {
  * Sentry wraps the whole Worker (API and Inngest routes), so unhandled errors anywhere are
  * reported. Disabled when SENTRY_DSN is empty or the environment does not parse.
  */
-export default withSentry((env: Record<string, unknown>) => {
-  try {
-    return sentryOptions(parseEnv(env));
-  } catch {
-    return undefined;
-  }
-}, worker);
+export default withSentry((env: Record<string, unknown>) => sentryOptionsFromRawEnv(env), worker);
