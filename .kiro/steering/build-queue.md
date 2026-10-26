@@ -10,8 +10,9 @@ file, update this file.
 - M5 is at 89%. **MARKEYE-71, the gate for the 10-lead dry run, is In Review** and waits on owner approval.
 - M6 Live calibration & rollout (MARKEYE-73 to 78) is all Backlog.
 - `main` @ `7647fd8`. `pnpm check` passes (401 tests). The dry run is deterministic and needs no network.
-- Local branch `docs/open-source-readme` has uncommitted work: the README rewrite, CHANGELOG.md,
-  docs/LINEAR_GITHUB.md, .github/pull_request_template.md and `.kiro/steering/*`.
+- Branch `docs/open-source-readme` (PR open): plain-language README for non-technical readers,
+  the old technical README moved to `docs/DEVELOPMENT.md`, version 0.1.0, CHANGELOG.md,
+  docs/LINEAR_GITHUB.md, PR template and `.kiro/steering/*`. GitHub About text and topics are set.
 - PR #1 `docs/dual-agent-tracking` is open. It is based on an old commit (412ab5e) and would
   revert later work if merged as is. Its useful steering content has been folded into this
   folder. Recommend closing it.
