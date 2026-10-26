@@ -19,8 +19,14 @@
   `feat(agents): … (MARKEYE-54)`. Scopes in use: agents, services, pipeline, api, db,
   inngest, scripts, test, ci, docs, chore.
 - Run `pnpm check` before every commit. If behavior changed, also run the 10-lead dry run.
-- Move Linear issues with `scripts/linear-status.ps1` or the Linear MCP, and keep
-  `build-queue.md` in step with Linear.
+- **Always keep `build-queue.md` and Linear up to date (owner rule).** Whenever work starts,
+  finishes, merges, gets blocked or changes plan:
+  1. Move the Linear issue to the right state (Todo, In Progress, In Review, Done) and add a
+     short comment saying what changed, with the PR link. Use the Linear MCP or
+     `scripts/linear-status.ps1`. If there is no issue for the work, comment on the closest one.
+  2. Update `.kiro/steering/build-queue.md` (State, Next, Waiting on owner) in the same PR as
+     the work, so the repo always matches Linear.
+  3. Do this before reporting the task as done. Mention both updates in the reply.
 
 ## Code style
 
