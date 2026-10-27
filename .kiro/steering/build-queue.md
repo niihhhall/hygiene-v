@@ -74,6 +74,9 @@ to date after every piece of work (see `conventions.md`).
   profiles). Bright Data free tier: 5,000 credits/month, 1 credit per profile, hard stop.
   First live 1-profile test (2026-10-26) timed out at our 60 s client timeout; fix is in
   MARKEYE-74 (longer timeout or async trigger + poll).
+- Email checkers (checked 2026-10-27): Bouncer 100 credits, Emailable 250, Kickbox 100 (per owner;
+  key has no balance permission, verify not yet tested). ZeroBounce skipped (no key; its firewall
+  blocked our local check with error 1020). About 450 checks, enough for calibration.
 - Empty: INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest Cloud), BOUNCER_API_KEY, EMAILABLE_API_KEY,
   KICKBOX_API_KEY, ZEROBOUNCE_API_KEY, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID, SENTRY_DSN,
   ATTIO_API_KEY, PARALLEL_API_KEY (only if Parallel gets enabled).
