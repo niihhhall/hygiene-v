@@ -145,7 +145,10 @@ export interface Repository {
 
   // ---- audit ----
   startAgentRun(run: NewAgentRun): Promise<AgentRunRow>;
-  /** Inserts runs that are already finished (bulk import), in one statement. */
+  /**
+   * Inserts runs that are already finished (bulk import). Idempotent: an existing run with the
+   * same run key, agent name and lead is replaced, so a retried import never duplicates rows.
+   */
   insertFinishedAgentRuns(runs: readonly (NewAgentRun & FinishAgentRun)[]): Promise<void>;
   finishAgentRun(id: string, result: FinishAgentRun): Promise<AgentRunRow>;
   listAgentRuns(leadId: string, limit?: number): Promise<AgentRunRow[]>;

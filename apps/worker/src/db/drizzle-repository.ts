@@ -44,6 +44,19 @@ import {
   type NewLinkedInResultRow,
 } from "./schema";
 
+/** Groups runs by (runKey, agentName) with their lead ids, for replace-before-insert. */
+function groupRunsByKey(runs: readonly NewAgentRun[]) {
+  const groups = new Map<string, { key: { runKey: string; agentName: string }; ids: string[] }>();
+  for (const r of runs) {
+    if (r.runKey === null || r.leadId === null) continue;
+    const k = `${r.runKey}\u0000${r.agentName}`;
+    const g = groups.get(k) ?? { key: { runKey: r.runKey, agentName: r.agentName }, ids: [] };
+    g.ids.push(r.leadId);
+    groups.set(k, g);
+  }
+  return [...groups.values()].map((g) => [g.key, g.ids] as const);
+}
+
 /** Any Drizzle Postgres database: neon-http in production, PGlite in tests. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle's own default for "any schema"; only the query builder is used, never relational queries
 export type Db<H extends PgQueryResultHKT = PgQueryResultHKT> = PgDatabase<H, any>;
@@ -110,10 +123,21 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     results: readonly AirtableSyncResultRow[],
     syncedAt: Date,
   ): Promise<void> {
+    // Chunked so no statement nears Postgres' 65,535 bind-parameter limit.
+    for (let i = 0; i < results.length; i += DrizzleRepository.SYNC_CHUNK)
+      await this.setAirtableSyncChunk(results.slice(i, i + DrizzleRepository.SYNC_CHUNK), syncedAt);
+  }
+
+  private static readonly SYNC_CHUNK = 1000;
+
+  private async setAirtableSyncChunk(
+    results: readonly AirtableSyncResultRow[],
+    syncedAt: Date,
+  ): Promise<void> {
     const synced = results.filter((r) => r.status === "synced");
     const failed = results.filter((r) => r.status === "failed").map((r) => r.id);
     if (synced.length) {
-      // One UPDATE for every synced lead: record ids come from a VALUES list.
+      // One UPDATE for every synced lead in the chunk: record ids come from a VALUES list.
       const rows = sql.join(
         synced.map((r) => sql`(${r.id}::uuid, ${r.recordId}::text)`),
         sql`, `,
@@ -315,6 +339,17 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
       const chunk = runs.slice(i, i + DrizzleRepository.BULK_CHUNK);
       if (!chunk.length) continue;
       const at = new Date();
+      // Replace, don't append: a retried import (same run key) must not duplicate rows.
+      for (const [key, leadIds] of groupRunsByKey(chunk))
+        await this.db
+          .delete(agentRuns)
+          .where(
+            and(
+              eq(agentRuns.runKey, key.runKey),
+              eq(agentRuns.agentName, key.agentName),
+              inArray(agentRuns.leadId, leadIds),
+            ),
+          );
       await this.db.insert(agentRuns).values(
         chunk.map((r) => ({
           leadId: r.leadId,

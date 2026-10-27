@@ -15,10 +15,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { neonConfig } from "@neondatabase/serverless";
 import { createRepository } from "../src/db/client";
 import type { LeadRow } from "../src/db/schema";
 import { parseEnv } from "../src/lib/env";
 import { createLogger } from "../src/lib/logger";
+import { stripQueryParams } from "../src/lib/sentry";
 import { TokenBucket } from "../src/lib/rate-limit";
 import { sha256Hex, systemClock } from "../src/lib/utils";
 import { runCsvImport } from "../src/pipeline/csv-import";
@@ -60,21 +62,33 @@ function loadDevVars(): Record<string, string> {
 }
 
 /**
- * Neon's HTTP driver sometimes drops a single query (the first full import stopped on one).
- * Every step here is an idempotent upsert, so the whole step is retried a few times.
+ * Neon's HTTP driver sends one fetch per query, and the first full import stopped on a single
+ * dropped request. Retry only that request, and only when no response arrived (a network
+ * error), so a retry never re-runs work that the database already answered. Retrying the
+ * whole import instead would miscount new leads as updates.
  */
-async function withDbRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  for (let i = 1; ; i++) {
-    try {
-      return await fn();
-    } catch (error) {
-      if (i >= attempts) throw error;
-      process.stderr.write(`database step failed (attempt ${i}/${attempts}); retrying\n`);
-      await new Promise((r) => setTimeout(r, 2000 * i));
+function installNeonFetchRetry(attempts = 3): void {
+  const base = globalThis.fetch.bind(globalThis);
+  neonConfig.fetchFunction = async (...args: Parameters<typeof fetch>) => {
+    for (let i = 1; ; i++) {
+      try {
+        return await base(...args);
+      } catch (error) {
+        if (!(error instanceof TypeError) || i >= attempts) throw error;
+        process.stderr.write(`database request failed (attempt ${i}/${attempts}); retrying\n`);
+        await new Promise((r) => setTimeout(r, 1000 * i));
+      }
     }
-  }
+  };
 }
 
+/** Error text that is safe to print: no query parameters (they hold lead fields). */
+function safeErrorMessage(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error";
+  const cause =
+    error.cause instanceof Error ? ` (cause: ${stripQueryParams(error.cause.message)})` : "";
+  return `${stripQueryParams(error.message)}${cause}`;
+}
 function parseLimit(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -90,6 +104,7 @@ async function main() {
     throw new Error("AIRTABLE_API_TOKEN and AIRTABLE_BASE_ID are required (or pass --no-airtable)");
   const limit = parseLimit(args.limit);
 
+  installNeonFetchRetry();
   const repo = createRepository(env.DATABASE_URL);
   const logger = createLogger({ level: env.LOG_LEVEL === "debug" ? "debug" : "warn" });
   const s = buildServices(env, repo, logger);
@@ -104,13 +119,10 @@ async function main() {
   });
 
   const started = Date.now();
-  // Safe to repeat: leads upsert on lead_id, so a retried import never duplicates rows.
-  const result = await withDbRetry(() =>
-    runCsvImport(s, imp.id, inlineSteps, () => Promise.resolve(0), {
-      triggerHygiene: false,
-      ...(limit === undefined ? {} : { limit }),
-    }),
-  );
+  const result = await runCsvImport(s, imp.id, inlineSteps, () => Promise.resolve(0), {
+    triggerHygiene: false,
+    ...(limit === undefined ? {} : { limit }),
+  });
   const sum = result.summary;
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   process.stdout.write(
@@ -127,9 +139,7 @@ async function main() {
     process.stdout.write("Airtable: skipped\n\n");
     return;
   }
-  const byId = new Map(
-    (await withDbRetry(() => repo.listLeadsByLeadIds(result.leadIds))).map((l) => [l.leadId, l]),
-  );
+  const byId = new Map((await repo.listLeadsByLeadIds(result.leadIds)).map((l) => [l.leadId, l]));
   const leads: LeadRow[] = result.leadIds.flatMap((id) => {
     const lead = byId.get(id);
     return lead ? [lead] : [];
@@ -164,6 +174,6 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+  process.stderr.write(`${safeErrorMessage(error)}\n`);
   process.exitCode = 1;
 });

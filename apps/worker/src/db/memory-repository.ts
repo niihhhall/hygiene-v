@@ -323,6 +323,19 @@ export class MemoryRepository implements Repository {
   }
 
   insertFinishedAgentRuns(runs: readonly (NewAgentRun & FinishAgentRun)[]): Promise<void> {
+    // Replace, don't append: same (runKey, agentName, leadId) as an earlier call is overwritten.
+    for (const [id, existing] of [...this.runs]) {
+      if (
+        existing.runKey !== null &&
+        runs.some(
+          (r) =>
+            r.runKey === existing.runKey &&
+            r.agentName === existing.agentName &&
+            r.leadId === existing.leadId,
+        )
+      )
+        this.runs.delete(id);
+    }
     for (const run of runs) {
       const at = this.stamp();
       const row: AgentRunRow = {
