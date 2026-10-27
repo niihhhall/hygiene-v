@@ -18,7 +18,9 @@ import {
   CSV_UPDATABLE_FIELDS,
   FINAL_VERIFICATION_STATUSES,
   NotFoundError,
+  assertUniqueLeadIds,
   leadInsertValues,
+  type AirtableSyncResultRow,
   type CandidatePatch,
   type FinishAgentRun,
   type LeadPatch,
@@ -42,6 +44,19 @@ import {
   type NewLinkedInResultRow,
 } from "./schema";
 
+/** Groups runs by (runKey, agentName) with their lead ids, for replace-before-insert. */
+function groupRunsByKey(runs: readonly NewAgentRun[]) {
+  const groups = new Map<string, { key: { runKey: string; agentName: string }; ids: string[] }>();
+  for (const r of runs) {
+    if (r.runKey === null || r.leadId === null) continue;
+    const k = `${r.runKey}\u0000${r.agentName}`;
+    const g = groups.get(k) ?? { key: { runKey: r.runKey, agentName: r.agentName }, ids: [] };
+    g.ids.push(r.leadId);
+    groups.set(k, g);
+  }
+  return [...groups.values()].map((g) => [g.key, g.ids] as const);
+}
+
 /** Any Drizzle Postgres database: neon-http in production, PGlite in tests. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle's own default for "any schema"; only the query builder is used, never relational queries
 export type Db<H extends PgQueryResultHKT = PgQueryResultHKT> = PgDatabase<H, any>;
@@ -63,6 +78,84 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     const stored = await this.getLeadById(row.id);
     if (!stored) throw new NotFoundError("lead", row.id);
     return { lead: stored, inserted: row.inserted };
+  }
+
+  /** Rows per INSERT; keeps each statement well under Postgres' 65,535 parameter limit. */
+  private static readonly BULK_CHUNK = 200;
+
+  async upsertLeads(input: readonly NormalizedLead[]): Promise<UpsertLeadResult[]> {
+    assertUniqueLeadIds(input);
+    const inserted = new Map<string, boolean>();
+    for (let i = 0; i < input.length; i += DrizzleRepository.BULK_CHUNK) {
+      const values = input.slice(i, i + DrizzleRepository.BULK_CHUNK).map(leadInsertValues);
+      if (!values.length) continue;
+      const set = Object.fromEntries(
+        CSV_UPDATABLE_FIELDS.map((f) => [f, sql.raw(`excluded."${leads[f].name}"`)]),
+      );
+      const rows = await this.db
+        .insert(leads)
+        .values(values)
+        .onConflictDoUpdate({ target: leads.leadId, set: { ...set, updatedAt: new Date() } })
+        .returning({ leadId: leads.leadId, inserted: sql<boolean>`(xmax = 0)` });
+      for (const r of rows) inserted.set(r.leadId, r.inserted);
+    }
+    const stored = new Map(
+      (await this.listLeadsByLeadIds(input.map((l) => l.lead_id))).map((l) => [l.leadId, l]),
+    );
+    return input.map((l) => {
+      const lead = stored.get(l.lead_id);
+      if (!lead) throw new NotFoundError("lead", l.lead_id);
+      return { lead, inserted: inserted.get(l.lead_id) ?? false };
+    });
+  }
+
+  async listLeadsByLeadIds(leadIds: readonly string[]): Promise<LeadRow[]> {
+    const out: LeadRow[] = [];
+    for (let i = 0; i < leadIds.length; i += 1000) {
+      const chunk = leadIds.slice(i, i + 1000);
+      if (chunk.length)
+        out.push(...(await this.db.select().from(leads).where(inArray(leads.leadId, chunk))));
+    }
+    return out;
+  }
+
+  async setAirtableSyncResults(
+    results: readonly AirtableSyncResultRow[],
+    syncedAt: Date,
+  ): Promise<void> {
+    // Chunked so no statement nears Postgres' 65,535 bind-parameter limit.
+    for (let i = 0; i < results.length; i += DrizzleRepository.SYNC_CHUNK)
+      await this.setAirtableSyncChunk(results.slice(i, i + DrizzleRepository.SYNC_CHUNK), syncedAt);
+  }
+
+  private static readonly SYNC_CHUNK = 1000;
+
+  private async setAirtableSyncChunk(
+    results: readonly AirtableSyncResultRow[],
+    syncedAt: Date,
+  ): Promise<void> {
+    const synced = results.filter((r) => r.status === "synced");
+    const failed = results.filter((r) => r.status === "failed").map((r) => r.id);
+    if (synced.length) {
+      // One UPDATE for every synced lead in the chunk: record ids come from a VALUES list.
+      const rows = sql.join(
+        synced.map((r) => sql`(${r.id}::uuid, ${r.recordId}::text)`),
+        sql`, `,
+      );
+      await this.db.execute(sql`
+        update ${leads} set
+          airtable_sync_status = 'synced',
+          last_synced_at = ${syncedAt.toISOString()}::timestamptz,
+          airtable_record_id = coalesce(v.record_id, ${leads.airtableRecordId}),
+          updated_at = now()
+        from (values ${rows}) as v(id, record_id)
+        where ${leads.id} = v.id`);
+    }
+    if (failed.length)
+      await this.db
+        .update(leads)
+        .set({ airtableSyncStatus: "failed", updatedAt: new Date() })
+        .where(inArray(leads.id, failed));
   }
 
   async getLeadByLeadId(leadId: string): Promise<LeadRow | null> {
@@ -239,6 +332,39 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
       .returning();
     if (!row) throw new Error("startAgentRun returned no row");
     return row;
+  }
+
+  async insertFinishedAgentRuns(runs: readonly (NewAgentRun & FinishAgentRun)[]) {
+    for (let i = 0; i < runs.length; i += DrizzleRepository.BULK_CHUNK) {
+      const chunk = runs.slice(i, i + DrizzleRepository.BULK_CHUNK);
+      if (!chunk.length) continue;
+      const at = new Date();
+      // Replace, don't append: a retried import (same run key) must not duplicate rows.
+      for (const [key, leadIds] of groupRunsByKey(chunk))
+        await this.db
+          .delete(agentRuns)
+          .where(
+            and(
+              eq(agentRuns.runKey, key.runKey),
+              eq(agentRuns.agentName, key.agentName),
+              inArray(agentRuns.leadId, leadIds),
+            ),
+          );
+      await this.db.insert(agentRuns).values(
+        chunk.map((r) => ({
+          leadId: r.leadId,
+          agentName: r.agentName,
+          status: r.status,
+          runKey: r.runKey,
+          mode: r.mode,
+          input: r.input ?? null,
+          output: r.output ?? null,
+          error: r.error ?? null,
+          startedAt: at,
+          finishedAt: at,
+        })),
+      );
+    }
   }
 
   async finishAgentRun(id: string, result: FinishAgentRun) {

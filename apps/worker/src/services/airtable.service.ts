@@ -6,7 +6,7 @@
  * Writes SYSTEM-OWNED fields only — reviewer fields are never in the payload, so manual edits
  * there are never overwritten. Failures are returned, never thrown into the workflow.
  */
-import type { Repository } from "../db/repository";
+import type { AirtableSyncResultRow, Repository } from "../db/repository";
 import type { LeadRow } from "../db/schema";
 import { HttpError, TimeoutError } from "../lib/errors";
 import { systemClock, type Clock } from "../lib/utils";
@@ -152,14 +152,45 @@ export function createAirtableSink(
   };
 }
 
+export interface AirtableSyncSummary {
+  attempted: number;
+  synced: number;
+  failed: number;
+}
+
+/**
+ * Upserts the given leads in batches of 10 and records each lead's sync status, record id
+ * and sync time. Failures are counted and stored, never thrown.
+ */
+export async function syncLeadsToAirtable(
+  cfg: AirtableConfig,
+  repo: Repository,
+  leads: readonly LeadRow[],
+  ctx: CallContext,
+  clock: Clock = systemClock,
+): Promise<AirtableSyncSummary> {
+  const outcomes: AirtableSyncResultRow[] = [];
+  for (let i = 0; i < leads.length; i += AIRTABLE_BATCH_SIZE) {
+    const batch = leads.slice(i, i + AIRTABLE_BATCH_SIZE);
+    for (const r of await upsertAirtableBatch(cfg, batch, ctx, clock)) {
+      const lead = batch.find((l) => l.leadId === r.leadId);
+      if (lead) outcomes.push({ id: lead.id, status: r.status, recordId: r.recordId });
+    }
+  }
+  // One write for all outcomes. If it fails, Airtable already has the rows (upsert on
+  // lead_id) and a rerun or the retry sweep records them; nothing is duplicated.
+  await repo.setAirtableSyncResults(outcomes, new Date(clock.now()));
+  const synced = outcomes.filter((o) => o.status === "synced").length;
+  return { attempted: leads.length, synced, failed: outcomes.length - synced };
+}
+
 /** Retry sweep: re-sync leads whose last sync failed or never ran (MARKEYE-65). */
 export async function sweepAirtable(
   cfg: AirtableConfig,
   repo: Repository,
   ctx: CallContext,
   options: { limit?: number; clock?: Clock } = {},
-) {
-  const clock = options.clock ?? systemClock;
+): Promise<AirtableSyncSummary> {
   const limit = options.limit ?? 50;
   const due = [
     ...(await repo.listLeadsBySyncStatus("failed", limit)),
@@ -167,25 +198,5 @@ export async function sweepAirtable(
   ]
     .filter((l) => l.hygieneStatus === "complete")
     .slice(0, limit);
-  let synced = 0;
-  let failed = 0;
-  for (let i = 0; i < due.length; i += AIRTABLE_BATCH_SIZE) {
-    const batch = due.slice(i, i + AIRTABLE_BATCH_SIZE);
-    for (const r of await upsertAirtableBatch(cfg, batch, ctx, clock)) {
-      const lead = batch.find((l) => l.leadId === r.leadId);
-      if (!lead) continue;
-      if (r.status === "synced") {
-        synced++;
-        await repo.updateLead(lead.id, {
-          airtableSyncStatus: "synced",
-          lastSyncedAt: new Date(clock.now()),
-          airtableRecordId: r.recordId,
-        });
-      } else {
-        failed++;
-        await repo.updateLead(lead.id, { airtableSyncStatus: "failed" });
-      }
-    }
-  }
-  return { attempted: due.length, synced, failed };
+  return syncLeadsToAirtable(cfg, repo, due, ctx, options.clock ?? systemClock);
 }

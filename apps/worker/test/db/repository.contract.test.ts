@@ -114,6 +114,75 @@ describe.each(implementations)("%s", (_name, impl) => {
       });
     });
 
+    it("bulk upsert matches single upsert: insert, then update keeping agent results", async () => {
+      const a = normalizedLead({ lead_id: "B-1" });
+      const b = normalizedLead({ lead_id: "B-2", job_title: "Owner" });
+      const first = await repo.upsertLeads([a, b]);
+      expect(first.map((r) => [r.lead.leadId, r.inserted])).toEqual([
+        ["B-1", true],
+        ["B-2", true],
+      ]);
+      const firstB = first[1]!;
+      await repo.updateLead(firstB.lead.id, { nextAction: "manual_review" });
+      const second = await repo.upsertLeads([b, { ...a, job_title: "CFO" }]);
+      expect(second.map((r) => [r.lead.leadId, r.inserted])).toEqual([
+        ["B-2", false],
+        ["B-1", false],
+      ]);
+      expect(second[0]!.lead).toMatchObject({ id: firstB.lead.id, nextAction: "manual_review" });
+      expect(second[1]!.lead.jobTitle).toBe("CFO");
+      expect(await repo.upsertLeads([])).toEqual([]);
+      await expect(repo.upsertLeads([a, a])).rejects.toThrow(/duplicate lead_id/);
+    });
+
+    it("lists leads by external ids and records Airtable outcomes in bulk", async () => {
+      const [x, y, z] = await repo.upsertLeads(
+        ["S-1", "S-2", "S-3"].map((id) => normalizedLead({ lead_id: id })),
+      );
+      expect(
+        (await repo.listLeadsByLeadIds(["S-2", "S-1", "nope"])).map((l) => l.leadId).sort(),
+      ).toEqual(["S-1", "S-2"]);
+      await repo.updateLead(z!.lead.id, { airtableRecordId: "recKEEP" });
+      const at = new Date("2026-10-27T09:00:00Z");
+      await repo.setAirtableSyncResults(
+        [
+          { id: x!.lead.id, status: "synced", recordId: "recX" },
+          { id: y!.lead.id, status: "failed", recordId: null },
+          { id: z!.lead.id, status: "synced", recordId: null },
+        ],
+        at,
+      );
+      expect(await repo.getLeadByLeadId("S-1")).toMatchObject({
+        airtableSyncStatus: "synced",
+        airtableRecordId: "recX",
+        lastSyncedAt: at,
+      });
+      expect(await repo.getLeadByLeadId("S-2")).toMatchObject({
+        airtableSyncStatus: "failed",
+        lastSyncedAt: null,
+      });
+      expect((await repo.getLeadByLeadId("S-3"))?.airtableRecordId).toBe("recKEEP");
+    });
+
+    it("records more sync outcomes than fit in one statement", async () => {
+      const many = await repo.upsertLeads(
+        Array.from({ length: 1205 }, (_, i) => normalizedLead({ lead_id: `M-${i}` })),
+      );
+      await repo.setAirtableSyncResults(
+        many.map((r, i) => ({
+          id: r.lead.id,
+          status: i % 2 ? "failed" : "synced",
+          recordId: `rec${i}`,
+        })),
+        new Date("2026-10-27T09:00:00Z"),
+      );
+      expect(await repo.getLeadByLeadId("M-1204")).toMatchObject({
+        airtableSyncStatus: "synced",
+        airtableRecordId: "rec1204",
+      });
+      expect((await repo.getLeadByLeadId("M-1203"))?.airtableSyncStatus).toBe("failed");
+    }, 60_000);
+
     it("finds by external and internal id", async () => {
       const { lead } = await repo.upsertLead(normalizedLead());
       expect((await repo.getLeadByLeadId("L-1"))?.id).toBe(lead.id);
@@ -250,6 +319,47 @@ describe.each(implementations)("%s", (_name, impl) => {
         checkedAt: new Date("2026-10-02"),
       });
       expect((await repo.latestLinkedInResult(lead.id))?.status).toBe("linkedin_live");
+    });
+  });
+
+  describe("agent runs (bulk)", () => {
+    it("inserts finished runs in one call", async () => {
+      const { lead } = await repo.upsertLead(normalizedLead());
+      await repo.insertFinishedAgentRuns([
+        {
+          leadId: lead.id,
+          agentName: "normalizer",
+          runKey: "import:1",
+          mode: "test",
+          input: { a: 1 },
+          status: "succeeded",
+          output: { ok: true },
+        },
+      ]);
+      await repo.insertFinishedAgentRuns([]);
+      // A retried import with the same run key replaces, not appends.
+      await repo.insertFinishedAgentRuns([
+        {
+          leadId: lead.id,
+          agentName: "normalizer",
+          runKey: "import:1",
+          mode: "test",
+          input: { a: 1 },
+          status: "succeeded",
+          output: { ok: true },
+        },
+      ]);
+      expect(await repo.listAgentRuns(lead.id)).toHaveLength(1);
+
+      const [run] = await repo.listAgentRuns(lead.id);
+      expect(run).toMatchObject({
+        agentName: "normalizer",
+        status: "succeeded",
+        runKey: "import:1",
+        output: { ok: true },
+        error: null,
+      });
+      expect(run?.finishedAt).toBeInstanceOf(Date);
     });
   });
 

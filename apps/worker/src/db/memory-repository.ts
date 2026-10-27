@@ -3,7 +3,9 @@ import {
   CSV_UPDATABLE_FIELDS,
   FINAL_VERIFICATION_STATUSES,
   NotFoundError,
+  assertUniqueLeadIds,
   leadInsertValues,
+  type AirtableSyncResultRow,
   type CandidatePatch,
   type FinishAgentRun,
   type LeadPatch,
@@ -88,6 +90,36 @@ export class MemoryRepository implements Repository {
     };
     this.leads.set(row.id, row);
     return Promise.resolve({ lead: { ...row }, inserted: true });
+  }
+
+  async upsertLeads(leads: readonly NormalizedLead[]): Promise<UpsertLeadResult[]> {
+    assertUniqueLeadIds(leads);
+    const out: UpsertLeadResult[] = [];
+    for (const lead of leads) out.push(await this.upsertLead(lead));
+    return out;
+  }
+
+  listLeadsByLeadIds(leadIds: readonly string[]): Promise<LeadRow[]> {
+    const want = new Set(leadIds);
+    return Promise.resolve(
+      [...this.leads.values()].filter((l) => want.has(l.leadId)).map((l) => ({ ...l })),
+    );
+  }
+
+  setAirtableSyncResults(results: readonly AirtableSyncResultRow[], syncedAt: Date) {
+    for (const r of results) {
+      const row = this.leads.get(r.id);
+      if (!row) continue;
+      this.leads.set(r.id, {
+        ...row,
+        airtableSyncStatus: r.status,
+        ...(r.status === "synced"
+          ? { lastSyncedAt: syncedAt, airtableRecordId: r.recordId ?? row.airtableRecordId }
+          : {}),
+        updatedAt: this.stamp(),
+      });
+    }
+    return Promise.resolve();
   }
 
   getLeadByLeadId(leadId: string): Promise<LeadRow | null> {
@@ -288,6 +320,42 @@ export class MemoryRepository implements Repository {
     };
     this.runs.set(row.id, row);
     return Promise.resolve({ ...row });
+  }
+
+  insertFinishedAgentRuns(runs: readonly (NewAgentRun & FinishAgentRun)[]): Promise<void> {
+    // Replace, don't append: same (runKey, agentName, leadId) as an earlier call is overwritten.
+    for (const [id, existing] of [...this.runs]) {
+      // Same rule as DrizzleRepository: rows without a run key or lead are never replaced.
+      if (
+        existing.runKey !== null &&
+        existing.leadId !== null &&
+        runs.some(
+          (r) =>
+            r.runKey === existing.runKey &&
+            r.agentName === existing.agentName &&
+            r.leadId === existing.leadId,
+        )
+      )
+        this.runs.delete(id);
+    }
+    for (const run of runs) {
+      const at = this.stamp();
+      const row: AgentRunRow = {
+        id: this.id(),
+        leadId: run.leadId,
+        agentName: run.agentName,
+        status: run.status,
+        runKey: run.runKey,
+        mode: run.mode,
+        input: run.input ?? null,
+        output: run.output ?? null,
+        error: run.error ?? null,
+        startedAt: at,
+        finishedAt: at,
+      };
+      this.runs.set(row.id, row);
+    }
+    return Promise.resolve();
   }
 
   finishAgentRun(id: string, result: FinishAgentRun): Promise<AgentRunRow> {

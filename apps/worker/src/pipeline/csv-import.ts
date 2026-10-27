@@ -51,31 +51,26 @@ export async function runCsvImport(
 
     const normalized = parsed.valid.map((v) => normalizeLead(v.row));
     const { unique, duplicates } = deduplicate(normalized);
-    let inserted = 0;
-    let updated = 0;
-    for (const lead of unique) {
-      const r = await s.repo.upsertLead(lead);
-      if (r.inserted) inserted++;
-      else updated++;
-      await s.repo
-        .startAgentRun({
-          leadId: r.lead.id,
-          agentName: "normalizer",
-          runKey: `import:${importId}`,
-          mode: s.mode,
-          input: { import_id: importId },
-        })
-        .then((run) =>
-          s.repo.finishAgentRun(run.id, {
-            status: "succeeded",
-            output: {
-              email_status: lead.email_status,
-              linkedin_status: lead.linkedin_status,
-              notes: lead.notes,
-            },
-          }),
-        );
-    }
+    // Bulk writes: a few statements for the whole file instead of ~4 round trips per lead
+    // (about 30 minutes for 243 leads over Neon HTTP before this).
+    const results = await s.repo.upsertLeads(unique);
+    const inserted = results.filter((r) => r.inserted).length;
+    const updated = results.length - inserted;
+    await s.repo.insertFinishedAgentRuns(
+      results.map((r, i) => ({
+        leadId: r.lead.id,
+        agentName: "normalizer" as const,
+        runKey: `import:${importId}`,
+        mode: s.mode,
+        input: { import_id: importId },
+        status: "succeeded" as const,
+        output: {
+          email_status: unique[i]?.email_status,
+          linkedin_status: unique[i]?.linkedin_status,
+          notes: unique[i]?.notes,
+        },
+      })),
+    );
     return {
       totalRows: parsed.totalRows,
       inserted,
