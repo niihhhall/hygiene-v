@@ -45,9 +45,15 @@
   1. Move the Linear issue to the right state (Todo, In Progress, In Review, Done) and add a
      short comment saying what changed, with the PR link. Use the Linear MCP or
      `scripts/linear-status.ps1`. If there is no issue for the work, comment on the closest one.
-  2. Update `.kiro/steering/build-queue.md` (State, Next, Waiting on owner) in the same PR as
-     the work, so the repo always matches Linear.
+  2. Update `.kiro/steering/build-queue.md` (State, Next, Waiting on owner) once per finished
+     piece of work, not once per status change. Code work: in the same PR. Ops or setup work
+     (keys, imports, live tests): one commit to main when that piece is done, for example a
+     single `Airtable connected and 243 leads loaded`, not one commit per sub-step.
   3. Do this before reporting the task as done. Mention both updates in the reply.
+- **Commit size (owner rule, 2026-10-27).** Code: small commits and small PRs, as before. Docs and
+  `build-queue.md`: batch related edits into one commit per finished piece of work. Linear is
+  still updated right away at every step, so progress is visible in real time without noisy
+  commits.
 
 ## Code style
 
