@@ -26,6 +26,7 @@
     "hygiene:founder-search": "pnpm --filter @hygiene/worker hygiene:founder-search",
     "hygiene:run-rows": "pnpm --filter @hygiene/worker hygiene:run-rows",
     "tools:screen": "pnpm --filter @hygiene/worker tools:screen",
+    "hygiene:approve-email": "pnpm --filter @hygiene/worker hygiene:approve-email",
     "hygiene:linkedin-check": "pnpm --filter @hygiene/worker hygiene:linkedin-check",
     "hygiene:sample": "pnpm --filter @hygiene/worker hygiene:sample",
     "hygiene:patterns": "pnpm --filter @hygiene/worker hygiene:patterns"
