@@ -190,6 +190,26 @@ describe("runLeadHygiene", () => {
     );
   });
 
+  it("drops a credential from the LinkedIn name before taking the last name", async () => {
+    await repo.upsertLead(
+      normalizedLead({
+        lead_id: "L-5b",
+        full_name: "Janedoe",
+        first_name: "Janedoe",
+        last_name: null,
+      }),
+    );
+    const fx = scriptedFixtures({
+      linkedin: [
+        { id: "janedoe", name: "Jane Doe, CPA", url: "https://www.linkedin.com/in/janedoe" },
+      ],
+    });
+    const r = await runLeadHygiene(services(fx), "L-5b", inlineSteps, { runKey: "r1" });
+    const emails = r.candidates.map((c) => c.email);
+    expect(emails).toContain("jane.doe@acme.com");
+    expect(emails.some((e) => e.includes("cpa"))).toBe(false);
+  });
+
   it("treats an Airtable failure as non-fatal", async () => {
     const review: ReviewSink = { syncLead: () => Promise.reject(new Error("airtable down")) };
     const r = await runLeadHygiene(services(scriptedFixtures(), review), "L-1", inlineSteps, {

@@ -23,7 +23,7 @@ import {
 } from "../agents/email-verification.agent";
 import { decideNextAction } from "../agents/hygiene-outcome.agent";
 import { classifyLinkedIn } from "../agents/linkedin.agent";
-import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
+import { normalizeLinkedInUrl, stripNameSuffixes } from "../agents/normalizer.agent";
 import { NotFoundError } from "../db/repository";
 import type { LeadRow } from "../db/schema";
 import { lookupLinkedInProfile } from "../services/brightdata.service";
@@ -212,7 +212,11 @@ export async function runLeadHygiene(
           const li = await s.repo.latestLinkedInResult(lead.id);
           const words =
             li?.status === "linkedin_live"
-              ? (li.profileFullName ?? "").trim().split(/\s+/).filter(Boolean)
+              ? // Credentials are dropped first: "Jane Doe, CPA" must give last name "Doe".
+                stripNameSuffixes(li.profileFullName ?? "")
+                  .trim()
+                  .split(/\s+/)
+                  .filter(Boolean)
               : [];
           if (words.length >= 2) {
             firstName = words[0] ?? firstName;
