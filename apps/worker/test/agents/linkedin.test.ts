@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { classifyLinkedIn, extractProfile } from "../../src/agents/linkedin.agent";
+import { classifyLinkedIn, clip, extractProfile } from "../../src/agents/linkedin.agent";
 import { MemoryRepository } from "../../src/db/memory-repository";
 import { noopLogger } from "../../src/lib/logger";
 import {
@@ -230,5 +230,15 @@ describe("classifyLinkedIn", () => {
   it("falls back to experience for title and company", () => {
     const p = extractProfile({ name: "A", experience: [{ title: "Owner", company: "Books LLC" }] });
     expect(p).toMatchObject({ currentTitle: "Owner", currentCompany: "Books LLC" });
+  });
+});
+
+describe("clip", () => {
+  it("never leaves half an emoji, which Postgres rejects in JSON", () => {
+    const text = `${"a".repeat(499)}😀 after`;
+    const out = clip(text) ?? "";
+    expect(out).toBe("a".repeat(499));
+    expect(clip("ok \uD83D broken")).toBe("ok  broken");
+    expect(clip(null)).toBeNull();
   });
 });

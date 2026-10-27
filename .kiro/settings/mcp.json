@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "apollo": { "url": "https://mcp.apollo.io/mcp", "disabled": false, "autoApprove": [] }
+  }
+}

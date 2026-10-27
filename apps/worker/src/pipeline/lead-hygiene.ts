@@ -23,11 +23,13 @@ import {
 } from "../agents/email-verification.agent";
 import { decideNextAction } from "../agents/hygiene-outcome.agent";
 import { classifyLinkedIn } from "../agents/linkedin.agent";
-import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
+import { normalizeLinkedInUrl, stripNameSuffixes } from "../agents/normalizer.agent";
 import { NotFoundError } from "../db/repository";
 import type { LeadRow } from "../db/schema";
 import { lookupLinkedInProfile } from "../services/brightdata.service";
 import { researchEmail } from "../services/parallel.service";
+import { FINDER_STATUSES } from "../agents/email-finder.agent";
+import { runEmailFinders } from "./email-finders";
 import type { CallContext } from "../services/provider-client";
 import type { HygieneServices } from "./services";
 
@@ -65,6 +67,12 @@ const NO_VERIFY: Record<string, string> = {
 
 const NOTE_SEPARATOR = "; ";
 const splitNotes = (n: string | null) => (n ? n.split(NOTE_SEPARATOR).filter(Boolean) : []);
+/** Once a lead is verified, an earlier "choose one manually" note no longer applies. */
+export function dropStaleReviewNotes(notes: string | null): string | null {
+  const kept = splitNotes(notes).filter((n) => !n.includes("choose one manually"));
+  return kept.length ? kept.join(NOTE_SEPARATOR) : null;
+}
+
 /** Appends each note once. The separator inside a note is escaped so notes stay atomic. */
 export function mergeNotes(existing: string | null, add: readonly string[]): string | null {
   const all = [...splitNotes(existing)];
@@ -190,12 +198,23 @@ export async function runLeadHygiene(
 
   // Leads whose outcome is already decided are not worth credits.
   const lead0 = await requireLead(s, leadId);
-  const skipReason = lead0.campaignStatus ? (NO_VERIFY[lead0.campaignStatus] ?? null) : null;
+  let skipReason = lead0.campaignStatus ? (NO_VERIFY[lead0.campaignStatus] ?? null) : null;
+  // "Email changed" means the old address is gone. A new address typed in by the owner is
+  // exactly what should be checked, so verify it (no new guesses); the lead still goes to
+  // manual review through the outcome rules.
+  let manualOnly = false;
+  if (lead0.campaignStatus === "email_changed") {
+    const typed = (await s.repo.listCandidates(lead0.id)).some((c) => c.source === "manual");
+    if (typed) {
+      skipReason = null;
+      manualOnly = true;
+    }
+  }
 
   // 4. Reconstruct candidates.
   await steps.run("email-reconstruct", async () => {
     const lead = await requireLead(s, leadId);
-    if (skipReason) return { candidates: 0, skipped: true };
+    if (skipReason || manualOnly) return { candidates: 0, skipped: true };
     return withAgentRun(
       s,
       lead,
@@ -212,7 +231,11 @@ export async function runLeadHygiene(
           const li = await s.repo.latestLinkedInResult(lead.id);
           const words =
             li?.status === "linkedin_live"
-              ? (li.profileFullName ?? "").trim().split(/\s+/).filter(Boolean)
+              ? // Credentials are dropped first: "Jane Doe, CPA" must give last name "Doe".
+                stripNameSuffixes(li.profileFullName ?? "")
+                  .trim()
+                  .split(/\s+/)
+                  .filter(Boolean)
               : [];
           if (words.length >= 2) {
             firstName = words[0] ?? firstName;
@@ -252,9 +275,20 @@ export async function runLeadHygiene(
         { mode: verifyMode, force },
         async () => {
           const deps = { repo: s.repo, chain: s.chain, ctx: leadCtx(lead), clock: s.clock };
-          let summary = await verifyLeadEmails(lead, deps, { mode: verifyMode, force });
+          // email_changed with an owner-typed address: check only that address, find nothing new.
+          let summary = await verifyLeadEmails(lead, deps, {
+            mode: verifyMode,
+            force,
+            ...(manualOnly ? { sources: ["manual"] } : {}),
+          });
           const parallel = s.parallel;
-          if (parallel && summary.emailStatus === "no_valid_email" && lead.fullName) {
+          if (
+            !manualOnly &&
+            parallel &&
+            summary.emailStatus === "no_valid_email" &&
+            lead.fullName &&
+            s.parallelAllowance.take()
+          ) {
             const research = await researchEmail(
               {
                 fullName: lead.fullName,
@@ -277,6 +311,14 @@ export async function runLeadHygiene(
               };
             }
           }
+          // Last step: email finder databases (Prospeo, then Hunter).
+          if (
+            !manualOnly &&
+            (s.finders || s.published) &&
+            FINDER_STATUSES.has(summary.emailStatus)
+          ) {
+            summary = await runEmailFinders(s, lead, summary, deps);
+          }
           const { statuses: _statuses, ...rest } = summary;
           return rest;
         },
@@ -295,7 +337,15 @@ export async function runLeadHygiene(
       emailStatus,
       candidateStatuses: candidates.map((c) => c.verificationStatus as VerificationStatus),
     });
-    const selected = candidates.find((c) => c.isSelected && isPromotable(c, lead)) ?? null;
+    // A catch-all address is selected only after confirmCatchAll found strong evidence.
+    const selected =
+      candidates.find(
+        (c) =>
+          c.isSelected &&
+          (!manualOnly || c.source === "manual") &&
+          (isPromotable(c, lead) ||
+            (emailStatus === "verified" && c.verificationStatus === "catch_all")),
+      ) ?? null;
     await withAgentRun(
       s,
       lead,
@@ -309,10 +359,10 @@ export async function runLeadHygiene(
       verifiedEmail: selected?.candidateEmail ?? null,
       nextAction: decision.nextAction,
       hygieneStatus: "complete",
-      notes: mergeNotes(lead.notes, [
-        ...(verification?.notes ?? []),
-        ...(skipReason ? [skipReason] : []),
-      ]),
+      notes: mergeNotes(
+        emailStatus === "verified" ? dropStaleReviewNotes(lead.notes) : lead.notes,
+        [...(verification?.notes ?? []), ...(skipReason ? [skipReason] : [])],
+      ),
       airtableSyncStatus: s.review ? "pending" : "skipped",
     });
     return decision;

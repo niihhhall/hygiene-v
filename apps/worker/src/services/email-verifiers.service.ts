@@ -164,6 +164,8 @@ export const bouncerSpec: VerifierSpec = {
 // GET /v1/verify?email=&api_key=&accept_all=true (accept-all detection is OFF by default).
 // state: deliverable | undeliverable | risky | unknown; accept_all: boolean | null.
 // HTTP 249 = "taking longer, send again" (no state in body); 402 = not enough credits; 401/403 = auth.
+// Confirmed live 2026-10-27: deliverable + accept_all false (reason accepted_email, score 100) and
+// risky + accept_all true (reason low_deliverability) both arrive with HTTP 200 in this shape.
 export const emailableSpec: VerifierSpec = {
   name: "emailable",
   endpoint: "/v1/verify",

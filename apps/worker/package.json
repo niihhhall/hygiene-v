@@ -11,6 +11,11 @@
     "db:migrate": "drizzle-kit migrate",
     "hygiene:inspect": "tsx scripts/inspect-csv.ts",
     "hygiene:import": "tsx scripts/import-leads.ts",
+    "hygiene:founder-search": "tsx scripts/founder-search.ts",
+    "hygiene:run-rows": "tsx scripts/run-rows.ts",
+    "tools:screen": "tsx scripts/screen-tool.ts",
+    "hygiene:approve-email": "tsx scripts/approve-email.ts",
+    "hygiene:linkedin-check": "tsx scripts/linkedin-check.ts",
     "hygiene:sample": "tsx scripts/hygiene-sample.ts",
     "hygiene:patterns": "tsx scripts/hygiene-patterns.ts"
   },

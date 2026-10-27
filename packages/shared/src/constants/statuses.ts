@@ -48,7 +48,17 @@ export const VERIFICATION_STATUSES = [
 
 export const VERIFICATION_VERDICTS = ["safe", "risky", "invalid", "catch_all", "unknown"] as const;
 
-export const CANDIDATE_SOURCES = ["pattern", "parallel", "website", "manual"] as const;
+export const CANDIDATE_SOURCES = [
+  "pattern",
+  "parallel",
+  "website",
+  "manual",
+  /** Email finder databases, the last step after guesses and Parallel (MARKEYE-102). */
+  "prospeo",
+  "hunter",
+  /** A public page other than the firm's own site (directory, press). */
+  "public_web",
+] as const;
 
 /** Spec §6.3. `firstinitiallast` from the master prompt is identical to `flast`. */
 export const EMAIL_PATTERNS = [

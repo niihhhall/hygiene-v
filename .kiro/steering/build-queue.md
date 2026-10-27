@@ -26,6 +26,31 @@ to date after every piece of work (see `conventions.md`).
   recorded as 0; the LinkedIn name for a one-word CSV name can end in a credential (`First Last, CPA`) and the tool used `CPA` as the last name, so 4 of 5 email guesses for that lead were junk. One fix PR is proposed, waiting for the owner's OK.
 - Parallel test (2026-10-27, about $0.07 spent): no LinkedIn URL and no email found for the 2 test leads. The lead without a LinkedIn link turned out to have the wrong contact name in the CSV; the owner found the founder's profile by hand and corrected name, title and LinkedIn in Airtable. Airtable edits to system-owned columns are overwritten by the next sync, so the correction was also applied in Neon (profile live, name and company match). That lead stays in manual_review (past campaign said the email changed).
 - Owner corrected Airtable rows 1 to 3, 12, 14 and 19 by hand (name, company, LinkedIn, email). Those 6 emails are saved in Neon as `manual` candidates, status pending, not yet verified. Rows 4 to 9 checked on 2026-10-27 with the owner's founder-search method: 1 ready, 2 manual_review (catch-all domain; hidden LinkedIn and the contact is an analyst, not the founder), 3 exclude (past reply not interested). 3 Bouncer credits used, so 42 left. Proposed founder-discovery step is on MARKEYE-102 (needs a PR).
+- Founder search, MARKEYE-102 (step-by-step test, 2026-10-27; branch `markeye-102-linkedin-check`,
+  committed, not pushed, no PR yet):
+  - Step 1, link format: rows 26 to 30, all in the right form.
+  - Step 2, Bright Data batch (one trigger for all URLs): 5 profiles in 31 s, all live and
+    matching, Airtable synced. A plain no-login open got HTTP 999 on 4 of 5, so Bright Data
+    is needed.
+  - Step 3, Google search through the Bright Data SERP zone (`BRIGHTDATA_SERP_ZONE`), built
+    as `pnpm hygiene:founder-search -- --rows "5,26-30"`. It is read-only: leads are not
+    changed, and results are cached 7 days in provider_responses. Queries: name + company,
+    company only, and company + founder words off LinkedIn. Score S = 0.45 N + 0.35 C + 0.20 T;
+    accept only at S >= 0.75 with a company match.
+  - Retest on 6 leads: 6 of 6 found the current profile (18 searches, about 1 minute). Fixes
+    found in the test:
+    - Nickname matching (Bob = Robert).
+    - Most company words must match.
+    - Wrapped google.com/goto links are skipped.
+    - Bright Data's 15 s "query recently failed" block is waited out.
+    - Empty answers are retried, with at most 4 searches at a time.
+  - It also lists other people at the company with a founder title for review (one lead:
+    one more Fractional CFO at the same firm).
+  - Rows 31 to 40: Bright Data open is the main check (8 of 10 pass, now counting the
+    company named in the profile's About text). Google search alone found only 5 of 10, so
+    it is the second check, used when the profile's current company differs. One more lead
+    was confirmed from the firm's own team page; one stays manual_review (profile shows
+    another employer and the firm website blocks all access). Result: 9 of 10 verified.
 - Do not run the repository contract test against this database: it TRUNCATEs every table.
   It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
 - M7: Monitoring & CRM: MARKEYE-94 Sentry is Done (PR #6). MARKEYE-95 Attio scope decision
@@ -35,7 +60,7 @@ to date after every piece of work (see `conventions.md`).
   100). Repo is PRIVATE today. Checked: no `.csv`, `.env` or `.dev.vars` was ever committed.
 - Scope change: Attio CRM sync was out of scope in `docs/PHASE_1_SPEC.md` §1. The owner asked
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
-- `main` is green. `pnpm check` passes (424 tests). The dry run is deterministic and needs no
+- `main` is green. `pnpm check` passes (424 tests on main, 446 on the MARKEYE-102 branch). The dry run is deterministic and needs no
   network.
 - Merged: PR #1 to #7. PR #5: Bright Data timeout fix. PR #6: Sentry, with three privacy fixes
   from the bots (stays off without scrub hooks, no request data collected, DB query params
@@ -55,11 +80,52 @@ to date after every piece of work (see `conventions.md`).
 3. Fix PR for the live findings (MARKEYE-74), then confirm the Emailable and Kickbox response
    shapes with real emails and resolve every `TODO(confirm-schema)`.
 4. MARKEYE-75: deploy the Worker and register the Inngest app.
-5. MARKEYE-102: Parallel.ai for missing LinkedIn profiles and email research.
-6. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
-7. MARKEYE-95 then 96: Attio CRM.
-8. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
-9. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
+5. MARKEYE-102: LinkedIn method approved by the owner on 2026-10-27 for the first 40 Airtable
+   rows (owner reviews the manual_review ones by hand). Use the same method for every later
+   batch of 40: Bright Data open first (name + company, also in About), then Google and the
+   firm's team page, else manual_review.
+6. Email finding for the first 40 rows (owner plan, 2026-10-27), in this order:
+   1. Fix the "CPA as last name" bug first (MARKEYE-74), so guesses use the real name.
+   2. Guesses from the verified LinkedIn name, kept only if they start with the masked first
+      initial, tried in learned order (first, flast, last, ...), with nickname and formal name.
+   3. Check each guess through Bouncer, then Emailable, then Kickbox; stop at the first safe.
+   4. Catch-all domain or no safe guess: one Parallel.ai search for a published email (with
+      a dollar cap). Any email it finds is checked again by the checkers.
+   5. Parallel finds nothing: the lead is no_valid_email. Skip excluded leads (no credits).
+   Owner approves each live step. Outreach drafts are Phase 2, not built here.
+   Built and run on 2026-10-27 (`pnpm hygiene:run-rows -- --rows "..." --live --parallel
+   --finders`; it reads leads from Neon and never rewrites them from the CSV). Checker order
+   is now Emailable, Kickbox, Bouncer. Result for the first 40 rows: 25 with a verified
+   email, 12 catch-all (finder suggestion in notes, not promoted), 3 excluded. Credits:
+   Emailable 32, Prospeo 7, Hunter 10, Parallel 0 (no lead ended no_valid_email). Fixed on
+   the way: Prospeo 429 (finders now 1 request per second) and a lone emoji half that made
+   Postgres reject a LinkedIn row.
+   Catch-all rule (owner OK 2026-10-27), copied from yc-outreach (that repo unchanged): read
+   the firm's own pages (Bright Data unlocker zone `BRIGHTDATA_UNLOCKER_ZONE`) and Google
+   "@domain"; promote a catch-all address only if it is on the firm's own site or two
+   independent sources name it. Run with `--published --finders`. Nickname list vendored
+   (carltonnorthern/nicknames, Apache-2.0). Airtable check after the run: ready_for_phase_2
+   23, manual_review 14 (11 catch-all, 3 with an email but another reason), exclude 3. Only 1
+   catch-all lead was confirmed; most firm sites gave 0 to 2 readable pages and no personal
+   address. Rows 7 to 9 (excluded) show an email in Airtable that Neon does not have.
+   Kickbox second opinion on the 11 catch-all suggestions: 2 deliverable on a domain Kickbox
+   says is not catch-all; owner approved both (`pnpm hygiene:approve-email -- --row N --yes`).
+   Airtable now: ready_for_phase_2 25, manual_review 12, exclude 3. Kickbox about 89 left.
+   Apollo free plan cannot reveal emails (API key and MCP connector both paid only).
+   BounceBan (`BOUNCEBAN_API_KEY`, 91 credits left) and Tomba (`TOMBA_API_KEY`,
+   `TOMBA_API_SECRET`, free plan, about 5 API calls a day) checked the 9 catch-all leads:
+   BounceBan gives 97 to every catch-all address (weak hint only); row 38 got 99 on a
+   non-catch-all domain; row 35 undeliverable; Tomba matched Hunter on row 31. Proposed:
+   promote rows 31 and 38, drop row 35's suggestion. Owner approved; done with
+   `pnpm hygiene:approve-email -- --row N --evidence "..." --yes` (and `--reject`). Airtable
+   rows 1 to 40: ready_for_phase_2 27, manual_review 10, exclude 3. Tomba lookups for rows
+   32, 34, 35 and 36 are left for the next day.
+   PR opened for branch `markeye-102-linkedin-check` (LinkedIn check, founder search, email
+   finders, published-address step, approve-email, tool screening).
+7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
+8. MARKEYE-95 then 96: Attio CRM.
+9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
+10. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
 
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
 
