@@ -23,7 +23,8 @@ to date after every piece of work (see `conventions.md`).
   is hidden or private." for one lead, which we classed linkedin_not_found (likely should be
   linkedin_unknown); `hygiene:sample` has no request-level retry and stopped once on a dropped
   Neon request; a crashed step left one agent run stuck in `running`; Bright Data credits are
-  recorded as 0. One fix PR is proposed, waiting for the owner's OK.
+  recorded as 0; the LinkedIn name for a one-word CSV name can end in a credential (`First Last, CPA`) and the tool used `CPA` as the last name, so 4 of 5 email guesses for that lead were junk. One fix PR is proposed, waiting for the owner's OK.
+- Parallel test (2026-10-27, about $0.07 spent): no LinkedIn URL and no email found for the 2 test leads. The lead without a LinkedIn link turned out to have the wrong contact name in the CSV; the owner found the founder's profile by hand and corrected name, title and LinkedIn in Airtable. Airtable edits to system-owned columns are overwritten by the next sync, so the correction was also applied in Neon (profile live, name and company match). That lead stays in manual_review (past campaign said the email changed).
 - Do not run the repository contract test against this database: it TRUNCATEs every table.
   It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
 - M7: Monitoring & CRM: MARKEYE-94 Sentry is Done (PR #6). MARKEYE-95 Attio scope decision
@@ -76,4 +77,5 @@ to date after every piece of work (see `conventions.md`).
 - Empty on purpose: ZEROBOUNCE_API_KEY (its firewall blocked our local check with error 1020).
   `PARALLEL_ENABLED` stays false until MARKEYE-102 is built.
 - Bright Data free tier: 5,000 credits per month, 1 credit per profile, hard stop.
+- Parallel.ai: owner decided to use it (2026-10-26). Account balance is $80, not 80k credits (corrected 2026-10-27). Task API: base $0.01 per search, core $0.025. MARKEYE-102 will add a dollar cap per run.
 - LINEAR_API_KEY is only for the PowerShell Linear scripts. Set it in the shell.
