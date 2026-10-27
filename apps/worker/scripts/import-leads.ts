@@ -15,12 +15,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { neonConfig } from "@neondatabase/serverless";
 import { createRepository } from "../src/db/client";
+import { installNeonFetchRetry, safeErrorMessage } from "./lib/cli";
 import type { LeadRow } from "../src/db/schema";
 import { parseEnv } from "../src/lib/env";
 import { createLogger } from "../src/lib/logger";
-import { stripQueryParams } from "../src/lib/sentry";
 import { TokenBucket } from "../src/lib/rate-limit";
 import { sha256Hex, systemClock } from "../src/lib/utils";
 import { runCsvImport } from "../src/pipeline/csv-import";
@@ -61,34 +60,6 @@ function loadDevVars(): Record<string, string> {
   );
 }
 
-/**
- * Neon's HTTP driver sends one fetch per query, and the first full import stopped on a single
- * dropped request. Retry only that request, and only when no response arrived (a network
- * error), so a retry never re-runs work that the database already answered. Retrying the
- * whole import instead would miscount new leads as updates.
- */
-function installNeonFetchRetry(attempts = 3): void {
-  const base = globalThis.fetch.bind(globalThis);
-  neonConfig.fetchFunction = async (...args: Parameters<typeof fetch>) => {
-    for (let i = 1; ; i++) {
-      try {
-        return await base(...args);
-      } catch (error) {
-        if (!(error instanceof TypeError) || i >= attempts) throw error;
-        process.stderr.write(`database request failed (attempt ${i}/${attempts}); retrying\n`);
-        await new Promise((r) => setTimeout(r, 1000 * i));
-      }
-    }
-  };
-}
-
-/** Error text that is safe to print: no query parameters (they hold lead fields). */
-function safeErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) return "unknown error";
-  const cause =
-    error.cause instanceof Error ? ` (cause: ${stripQueryParams(error.cause.message)})` : "";
-  return `${stripQueryParams(error.message)}${cause}`;
-}
 function parseLimit(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);

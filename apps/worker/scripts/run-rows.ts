@@ -31,6 +31,7 @@ import { createLogger } from "../src/lib/logger";
 import { mapWithConcurrency } from "../src/lib/utils";
 import { inlineSteps, runLeadHygiene } from "../src/pipeline/lead-hygiene";
 import { buildServices } from "../src/pipeline/services";
+import { installNeonFetchRetry, safeErrorMessage } from "./lib/cli";
 
 const { values: args } = parseArgs({
   options: {
@@ -133,6 +134,7 @@ async function main() {
   });
   if (!env.DATABASE_URL || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID)
     throw new Error("DATABASE_URL and the Airtable keys are required");
+  installNeonFetchRetry();
   const repo = createRepository(env.DATABASE_URL);
 
   const ids = await airtableLeadIds(
@@ -178,7 +180,7 @@ async function main() {
       const r = await runLeadHygiene(s, lead.leadId, inlineSteps, { runKey });
       return { row, lead, r, error: null };
     } catch (error) {
-      return { row, lead, r: null, error: error instanceof Error ? error.message : "error" };
+      return { row, lead, r: null, error: safeErrorMessage(error) };
     }
   });
 
@@ -224,8 +226,6 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(
-    `${error instanceof Error ? (error.message.split("\n")[0] ?? "error") : "error"}\n`,
-  );
+  process.stderr.write(`${safeErrorMessage(error)}\n`);
   process.exitCode = 1;
 });
