@@ -108,6 +108,9 @@ to date after every piece of work (see `conventions.md`).
    23, manual_review 14 (11 catch-all, 3 with an email but another reason), exclude 3. Only 1
    catch-all lead was confirmed; most firm sites gave 0 to 2 readable pages and no personal
    address. Rows 7 to 9 (excluded) show an email in Airtable that Neon does not have.
+   Kickbox second opinion on the 11 catch-all suggestions: 2 deliverable on a domain Kickbox
+   says is not catch-all; owner approved both (`pnpm hygiene:approve-email -- --row N --yes`).
+   Airtable now: ready_for_phase_2 25, manual_review 12, exclude 3. Kickbox about 89 left.
 7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 8. MARKEYE-95 then 96: Attio CRM.
 9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
