@@ -34,9 +34,11 @@ to date after every piece of work (see `conventions.md`).
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
 - `main` is green. `pnpm check` passes (401 tests). The dry run is deterministic and needs no
   network.
-- Merged: PR #1, #2, #3. Docs now go straight to main; code goes through a PR.
+- Merged: PR #1 to #6. PR #5: Bright Data timeout fix (live 1-profile test passed in 14 s). PR #6: Sentry (MARKEYE-94 Done), with three privacy fixes from the bots: stays off without scrub hooks, no request data collected, DB query params stripped. Sentry dashboard event not yet confirmed by owner. 413 tests.
+- Open branch markeye-73-import-leads (hygiene:import script) is pushed but not a PR yet; needs batched writes and retry first.
+- Old: PR #1, #2, #3. Docs now go straight to main; code goes through a PR.
 - Review bots on GitHub: CodeRabbit and Macroscope. CodeRabbit reviewed PR #4 (one wording
-  fix in this file, now done). Macroscope has not posted on a PR yet.
+  fix in this file, now done). Macroscope reviews when mentioned (@macroscope-app); set Correctness = Always run to make it automatic.
 - Linear project "Lead Hygiene & Verification", status In Progress. Milestones use
   `M1: Foundation` style names (no dashes).
 - `apps/worker/.dev.vars` has a paste spot and a "where to find it" note for every key,
@@ -47,11 +49,11 @@ to date after every piece of work (see `conventions.md`).
 
 1. Owner reviews the dry run (RUNBOOK §3 checklist) → approve MARKEYE-71.
    `pnpm hygiene:sample -- --limit 10 --mode dry_run --masked-only --details`
-2. Merge PR #4 (linear-sync reads the new milestone names).
+2. Owner confirms the Sentry test event in the dashboard.
 3. MARKEYE-73: collect secrets, Neon `dev` branch + `pnpm db:migrate`, Airtable base and
    fields, import the CSV with `trigger_hygiene=false` (expect 243 rows, 0 invalid, 0
    duplicates).
-4. MARKEYE-94: Sentry (can be built in parallel with step 3; needs a DSN to test live).
+4. Import script PR (batched Neon writes, retry), then CodeRabbit + Macroscope review.
 5. MARKEYE-74: confirm live response shapes and resolve every `TODO(confirm-schema)`.
 6. MARKEYE-75: deploy the Worker and register the Inngest app.
 7. MARKEYE-76 (gate): live calibration, 10 leads, exhaustive, about 50 credits.
@@ -64,7 +66,6 @@ to date after every piece of work (see `conventions.md`).
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
 
 - Approval of the 10-lead dry run (MARKEYE-71).
-- Go-ahead to merge PR #4.
 - Answers for MARKEYE-95 (Attio scope) and MARKEYE-97 (license: MIT, Apache 2.0 or AGPL).
 - markeye-bot: Client ID and Client secret, to post updates as the bot.
 - Parallel.ai: owner decided to use it (2026-10-26, ~80k credits) for missing LinkedIn
