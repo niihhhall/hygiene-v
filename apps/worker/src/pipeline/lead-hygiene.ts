@@ -275,9 +275,15 @@ export async function runLeadHygiene(
         { mode: verifyMode, force },
         async () => {
           const deps = { repo: s.repo, chain: s.chain, ctx: leadCtx(lead), clock: s.clock };
-          let summary = await verifyLeadEmails(lead, deps, { mode: verifyMode, force });
+          // email_changed with an owner-typed address: check only that address, find nothing new.
+          let summary = await verifyLeadEmails(lead, deps, {
+            mode: verifyMode,
+            force,
+            ...(manualOnly ? { sources: ["manual"] } : {}),
+          });
           const parallel = s.parallel;
           if (
+            !manualOnly &&
             parallel &&
             summary.emailStatus === "no_valid_email" &&
             lead.fullName &&
@@ -306,7 +312,11 @@ export async function runLeadHygiene(
             }
           }
           // Last step: email finder databases (Prospeo, then Hunter).
-          if ((s.finders || s.published) && FINDER_STATUSES.has(summary.emailStatus)) {
+          if (
+            !manualOnly &&
+            (s.finders || s.published) &&
+            FINDER_STATUSES.has(summary.emailStatus)
+          ) {
             summary = await runEmailFinders(s, lead, summary, deps);
           }
           const { statuses: _statuses, ...rest } = summary;
@@ -332,6 +342,7 @@ export async function runLeadHygiene(
       candidates.find(
         (c) =>
           c.isSelected &&
+          (!manualOnly || c.source === "manual") &&
           (isPromotable(c, lead) ||
             (emailStatus === "verified" && c.verificationStatus === "catch_all")),
       ) ?? null;

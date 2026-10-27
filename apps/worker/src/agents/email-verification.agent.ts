@@ -40,6 +40,8 @@ export interface VerificationOptions {
   /** Pattern order for `learned_order`; defaults to the order learned from stored results. */
   patternOrder?: readonly EmailPattern[];
   force?: boolean;
+  /** Only verify and select candidates from these sources (all when omitted). */
+  sources?: readonly string[];
 }
 
 export interface VerificationSummary {
@@ -122,7 +124,12 @@ export async function verifyLeadEmails(
     options.mode === "learned_order"
       ? (options.patternOrder ?? learnedPatternOrder(await deps.repo.patternStats()))
       : EMAIL_PATTERNS;
-  const candidates = orderCandidates(await deps.repo.listCandidates(lead.id), options.mode, order);
+  const sources = options.sources;
+  const candidates = orderCandidates(
+    (await deps.repo.listCandidates(lead.id)).filter((c) => !sources || sources.includes(c.source)),
+    options.mode,
+    order,
+  );
   const current = new Map(candidates.map((c) => [c.id, { ...c }]));
   const catchAllDomains = new Set(
     candidates

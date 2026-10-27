@@ -12,8 +12,6 @@
  * every Bright Data call writes. Prints names and links of the checked rows only.
  * Env is read from process.env, then apps/worker/.dev.vars (never printed).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { companyMatch, nameScore } from "../src/agents/founder-search.agent";
 import { classifyLinkedIn } from "../src/agents/linkedin.agent";
@@ -21,6 +19,7 @@ import { normalizeLinkedInUrl } from "../src/agents/normalizer.agent";
 import { createRepository } from "../src/db/client";
 import { noopLogger } from "../src/lib/logger";
 import { lookupLinkedInProfile } from "../src/services/brightdata.service";
+import { fetchAirtableRows, loadDevVars } from "./lib/cli";
 
 const { values: args } = parseArgs({
   options: {
@@ -30,19 +29,6 @@ const { values: args } = parseArgs({
   },
 });
 
-function loadEnv(): Record<string, string | undefined> {
-  const file = resolve(".dev.vars");
-  const fromFile = existsSync(file)
-    ? Object.fromEntries(
-        readFileSync(file, "utf8")
-          .split(/\r?\n/)
-          .filter((l) => /^[A-Z_]+=/.test(l))
-          .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]),
-      )
-    : {};
-  return { ...fromFile, ...process.env };
-}
-
 interface AirtableRow {
   fields: Record<string, unknown>;
 }
@@ -50,7 +36,7 @@ interface AirtableRow {
 const str = (v: unknown) => (typeof v === "string" ? v : null);
 
 async function main() {
-  const env = loadEnv();
+  const env: Record<string, string | undefined> = { ...loadDevVars(), ...process.env };
   const from = Number(args.from);
   const to = Number(args.to);
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to - from > 24)
@@ -64,12 +50,18 @@ async function main() {
   } = env;
   if (!AIRTABLE_API_TOKEN || !AIRTABLE_BASE_ID) throw new Error("Airtable keys are required");
 
-  const res = await fetch(
-    `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/Leads?pageSize=${to}&view=${encodeURIComponent("Grid view")}`,
-    { headers: { authorization: `Bearer ${AIRTABLE_API_TOKEN}` } },
-  );
-  if (!res.ok) throw new Error(`Airtable returned HTTP ${res.status}`);
-  const rows = ((await res.json()) as { records: AirtableRow[] }).records.slice(from - 1, to);
+  const rows: AirtableRow[] = (
+    await fetchAirtableRows(
+      {
+        token: AIRTABLE_API_TOKEN,
+        baseId: AIRTABLE_BASE_ID,
+        table: env["AIRTABLE_TABLE_NAME"] ?? "Leads",
+      },
+      to,
+    )
+  )
+    .slice(from - 1, to)
+    .map((fields) => ({ fields }));
 
   const bd =
     !args["no-brightdata"] && DATABASE_URL && BRIGHTDATA_API_TOKEN && BRIGHTDATA_DATASET_ID

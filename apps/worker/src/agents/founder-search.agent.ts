@@ -256,8 +256,9 @@ export function nameTokens(name: string | null | undefined): string[] {
 
 /**
  * Share of name words both names have (Jaccard): "Jane Doe" vs "Jane Ann Doe" = 2/3.
- * Initials are ignored and nickname forms count as the same word ("Bob" = "Robert", using
- * about 2,800 name pairs from the vendored nickname list).
+ * Initials are ignored. Nickname forms count as the same word only for the first names
+ * ("Bob" = "Robert", from about 2,800 vendored name pairs); other words must match exactly,
+ * so "Jane Rich" is not "Jane Richard".
  */
 export function nameScore(a: string | null | undefined, b: string | null | undefined): number {
   const x = [...new Set(nameTokens(a))];
@@ -265,8 +266,10 @@ export function nameScore(a: string | null | undefined, b: string | null | undef
   if (!x.length || !y.length) return 0;
   const used = new Set<number>();
   let both = 0;
-  for (const w of x) {
-    const i = y.findIndex((v, j) => !used.has(j) && sameFirstName(w, v));
+  for (const [k, w] of x.entries()) {
+    const i = y.findIndex(
+      (v, j) => !used.has(j) && (v === w || (k === 0 && j === 0 && sameFirstName(w, v))),
+    );
     if (i >= 0) {
       used.add(i);
       both++;
@@ -376,8 +379,13 @@ export function scoreLinkedInResult(
   if (!profile) return null;
   const { name, rest } = parseLinkedInTitle(result.title);
   // The company must appear outside the person's name, so "Jane Baker" does not match
-  // "Baker CPA" just because the surname and the firm share a word.
-  const headline = [rest, result.description ?? ""].filter(Boolean).join(" ").trim();
+  // "Baker CPA" just because the surname and the firm share a word. The snippet often
+  // repeats the name, so the name's words are removed from it too.
+  const nameWords = new Set(nameTokens(name));
+  const description = words(result.description)
+    .filter((w) => !nameWords.has(w))
+    .join(" ");
+  const headline = [rest, description].filter(Boolean).join(" ").trim();
   const n = nameScore(lead.fullName, name);
   const c = companyMatch(lead.companyName, lead.companyDomain, headline) ? 1 : 0;
   const t = hasFounderRole(headline) ? 1 : 0;
@@ -414,7 +422,13 @@ export function rankFounderResults(
         continue;
       }
       const seen = byUrl.get(scored.url);
-      if (!seen || scored.score > seen.score) {
+      // Keep the better decision first, then the higher score: a high-scoring reject must
+      // not replace a review that has company evidence.
+      const better =
+        !seen ||
+        RANK[scored.decision] < RANK[seen.decision] ||
+        (RANK[scored.decision] === RANK[seen.decision] && scored.score > seen.score);
+      if (better) {
         const foundBy = [...new Set([...(seen?.foundBy ?? []), batch.kind])];
         byUrl.set(scored.url, { ...scored, foundBy });
       } else if (!seen.foundBy.includes(batch.kind)) {

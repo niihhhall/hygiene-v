@@ -1,5 +1,8 @@
 /** Shared helpers for the CLI scripts. Node only (not used by the Worker). */
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { neonConfig } from "@neondatabase/serverless";
+import { z } from "zod";
 import { stripQueryParams } from "../../src/lib/sentry";
 
 /**
@@ -30,4 +33,81 @@ export function safeErrorMessage(error: unknown): string {
   const cause =
     error.cause instanceof Error ? ` (cause: ${stripQueryParams(error.cause.message)})` : "";
   return `${stripQueryParams(error.message)}${cause}`;
+}
+
+/**
+ * Reads apps/worker/.dev.vars (never printed). Lines are KEY=value; surrounding single or
+ * double quotes are removed so a quoted value means the same as an unquoted one.
+ */
+export function loadDevVars(file = resolve(".dev.vars")): Record<string, string> {
+  if (!existsSync(file)) return {};
+  return Object.fromEntries(
+    readFileSync(file, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => /^[A-Z_][A-Z0-9_]*=/.test(l))
+      .map((l) => {
+        const v = l.slice(l.indexOf("=") + 1).trim();
+        const unquoted = /^(["'])(.*)\1$/.exec(v)?.[2] ?? v;
+        return [l.slice(0, l.indexOf("=")), unquoted];
+      }),
+  );
+}
+
+/**
+ * "5,26-30" → [5, 26, 27, 28, 29, 30]. Spaces also separate (PowerShell turns "a,b" into
+ * "a b"). Stops as soon as more than `max` rows are named, so a huge range cannot exhaust
+ * memory before the limit is checked.
+ */
+export function parseRows(spec: string | undefined, max: number): number[] {
+  if (!spec) throw new Error('--rows is required, for example --rows "1-3,12"');
+  const rows = new Set<number>();
+  for (const part of spec.split(/[\s,]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!m) throw new Error(`--rows: "${part}" is not a row number or range`);
+    const a = Number(m[1]);
+    const b = Number(m[2] ?? m[1]);
+    if (a < 1 || b < a) throw new Error(`--rows: "${part}" is not a valid range`);
+    for (let r = a; r <= b; r++) {
+      rows.add(r);
+      if (rows.size > max) throw new Error(`--rows: at most ${String(max)} rows at a time`);
+    }
+  }
+  return [...rows].sort((x, y) => x - y);
+}
+
+const AirtablePageSchema = z.object({
+  records: z.array(z.object({ fields: z.record(z.string(), z.unknown()) }).loose()),
+  offset: z.string().optional(),
+});
+
+export interface AirtableConfig {
+  token: string;
+  baseId: string;
+  table: string;
+}
+
+/**
+ * Field maps of Airtable rows in Grid view order, reading pages of 100 (Airtable's maximum)
+ * until `upTo` rows are loaded or the table ends. Responses are checked with Zod.
+ */
+export async function fetchAirtableRows(
+  cfg: AirtableConfig,
+  upTo: number,
+): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  let offset: string | undefined;
+  do {
+    const q = new URLSearchParams({ pageSize: "100", view: "Grid view" });
+    if (offset) q.set("offset", offset);
+    const res = await fetch(
+      `https://api.airtable.com/v0/${cfg.baseId}/${encodeURIComponent(cfg.table)}?${q.toString()}`,
+      { headers: { authorization: `Bearer ${cfg.token}` } },
+    );
+    if (!res.ok) throw new Error(`Airtable returned HTTP ${String(res.status)}`);
+    const page = AirtablePageSchema.parse(await res.json());
+    rows.push(...page.records.map((r) => r.fields));
+    offset = page.offset;
+  } while (offset && rows.length < upTo);
+  return rows;
 }

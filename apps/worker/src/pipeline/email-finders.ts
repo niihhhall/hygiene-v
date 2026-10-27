@@ -91,7 +91,18 @@ export async function runEmailFinders(
     };
     const usable = (l: FinderLookup) =>
       l.kind === "found" && rejectFinderEmail(l.email, lead) === null;
+    // A lookup without its required inputs makes no request, so it must not use the cap.
+    const canAsk = {
+      prospeo: person.linkedinUrl !== null,
+      hunter: person.domain !== null && person.firstName !== null && person.lastName !== null,
+    };
     const ask = async (provider: "prospeo" | "hunter", find: () => Promise<FinderLookup>) => {
+      if (!canAsk[provider]) {
+        notes.push(
+          `${provider} not asked (missing ${provider === "prospeo" ? "live LinkedIn URL" : "name or domain"})`,
+        );
+        return;
+      }
       if (!finders.allowance.take()) {
         notes.push(`email finder cap reached; ${provider} not asked`);
         return;
@@ -161,7 +172,9 @@ export async function runEmailFinders(
           (c) => c.candidateEmail === confirmed.email,
         );
       }
-      if (chosen) {
+      // Only a catch_all verdict may be promoted this way: an address a checker called
+      // invalid or risky stays rejected whatever the evidence says.
+      if (chosen?.verificationStatus === "catch_all" && !chosen.isRoleAddress) {
         await s.repo.selectCandidate(lead.id, chosen.id);
         const emailStatus: EmailStatus = "verified";
         return {
@@ -172,6 +185,10 @@ export async function runEmailFinders(
           notes: [...summary.notes, ...notes, `catch-all address confirmed: ${confirmed.reason}`],
         };
       }
+      if (chosen)
+        notes.push(
+          `catch-all evidence names an address a checker called ${chosen.verificationStatus}; not promoted`,
+        );
     }
   }
 

@@ -44,7 +44,10 @@ export interface GateResult {
  */
 export type UseMode = "code" | "data" | "port";
 
-/** Applies G1 to G3. A data-only repo (no language) passes G3; its data terms need a read. */
+/**
+ * Applies G1 to G3. GitHub omits the language when it cannot detect one, so a repo with no
+ * language fails G3 for `code` use; vendoring its data (`data`) or porting it (`port`) passes.
+ */
 export function screen(
   repo: z.infer<typeof RepoSchema>,
   now: Date,
@@ -62,18 +65,22 @@ export function screen(
     },
     language:
       use === "code"
-        ? { ok: repo.language === null || OK_LANGUAGES.has(repo.language), value: lang }
+        ? {
+            ok: repo.language !== null && OK_LANGUAGES.has(repo.language),
+            value: repo.language ?? "not detected",
+          }
         : { ok: true, value: `${lang}, used as ${use}` },
     stars: repo.stargazers_count,
   };
 }
 
 async function main() {
-  const repos = process.argv
-    .slice(2)
-    .filter((a) => /^[\w.-]+\/[\w.-]+(?::(?:code|data|port))?$/.test(a));
-  if (!repos.length)
-    throw new Error("usage: pnpm tools:screen -- owner/repo[:code|:data|:port] ...");
+  const repos = process.argv.slice(2).filter((a) => a !== "--");
+  const usage = "usage: pnpm tools:screen -- owner/repo[:code|:data|:port] ...";
+  if (!repos.length) throw new Error(usage);
+  // Every argument must be valid: a typo must not be skipped and leave the run "passing".
+  const bad = repos.filter((a) => !/^[\w.-]+\/[\w.-]+(?::(?:code|data|port))?$/.test(a));
+  if (bad.length) throw new Error(`not a repository argument: ${bad.join(", ")} (${usage})`);
   const headers: Record<string, string> = { accept: "application/vnd.github+json" };
   if (process.env["GITHUB_TOKEN"])
     headers["authorization"] = `Bearer ${process.env["GITHUB_TOKEN"]}`;

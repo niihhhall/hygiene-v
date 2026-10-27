@@ -19,11 +19,8 @@
  * EMAIL_FINDER_MAX_LOOKUPS. Never sends email. Prints masked emails only.
  * Env is read from process.env, then apps/worker/.dev.vars (never printed).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { maskEmailForLog, VERIFIER_NAMES } from "@hygiene/shared";
-import { z } from "zod";
 import { createRepository } from "../src/db/client";
 import type { LeadRow } from "../src/db/schema";
 import { parseEnv } from "../src/lib/env";
@@ -31,7 +28,13 @@ import { createLogger } from "../src/lib/logger";
 import { mapWithConcurrency } from "../src/lib/utils";
 import { inlineSteps, runLeadHygiene } from "../src/pipeline/lead-hygiene";
 import { buildServices } from "../src/pipeline/services";
-import { installNeonFetchRetry, safeErrorMessage } from "./lib/cli";
+import {
+  fetchAirtableRows,
+  installNeonFetchRetry,
+  loadDevVars,
+  parseRows,
+  safeErrorMessage,
+} from "./lib/cli";
 
 const { values: args } = parseArgs({
   options: {
@@ -46,64 +49,6 @@ const { values: args } = parseArgs({
   },
 });
 
-function loadDevVars(): Record<string, string> {
-  const file = resolve(".dev.vars");
-  if (!existsSync(file)) return {};
-  return Object.fromEntries(
-    readFileSync(file, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => /^[A-Z_]+=/.test(l))
-      .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]),
-  );
-}
-
-/** "1-3,12" → [1, 2, 3, 12]. Spaces also separate (PowerShell turns "a,b" into "a b"). */
-function parseRows(spec: string | undefined): number[] {
-  if (!spec) throw new Error('--rows is required, for example --rows "1-3,12"');
-  const rows = new Set<number>();
-  for (const part of spec.split(/[\s,]+/).filter(Boolean)) {
-    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
-    if (!m) throw new Error(`--rows: "${part}" is not a row number or range`);
-    const a = Number(m[1]);
-    const b = Number(m[2] ?? m[1]);
-    if (a < 1 || b < a) throw new Error(`--rows: "${part}" is not a valid range`);
-    for (let r = a; r <= b; r++) rows.add(r);
-  }
-  const list = [...rows].sort((x, y) => x - y);
-  if (list.length > 50) throw new Error("--rows: at most 50 rows at a time");
-  return list;
-}
-
-const PageSchema = z.object({
-  records: z.array(z.object({ fields: z.record(z.string(), z.unknown()) }).loose()),
-  offset: z.string().optional(),
-});
-
-async function airtableLeadIds(
-  env: { token: string; base: string; table: string },
-  upTo: number,
-): Promise<(string | null)[]> {
-  const ids: (string | null)[] = [];
-  let offset: string | undefined;
-  do {
-    const q = new URLSearchParams({ pageSize: "100", view: "Grid view" });
-    if (offset) q.set("offset", offset);
-    const res = await fetch(
-      `https://api.airtable.com/v0/${env.base}/${encodeURIComponent(env.table)}?${q.toString()}`,
-      { headers: { authorization: `Bearer ${env.token}` } },
-    );
-    if (!res.ok) throw new Error(`Airtable returned HTTP ${String(res.status)}`);
-    const page = PageSchema.parse(await res.json());
-    for (const r of page.records) {
-      const id = r.fields["lead_id"];
-      ids.push(typeof id === "string" && id ? id : null);
-    }
-    offset = page.offset;
-  } while (offset && ids.length < upTo);
-  return ids;
-}
-
 const pad = (v: string, n: number) => (v.length > n ? `${v.slice(0, n - 1)}…` : v.padEnd(n));
 const mask = (e: string | null) => (e ? maskEmailForLog(e) : "-");
 
@@ -115,7 +60,7 @@ function skipReason(l: LeadRow): string | null {
 }
 
 async function main() {
-  const rowNumbers = parseRows(args.rows);
+  const rowNumbers = parseRows(args.rows, 50);
   const concurrency = Number(args.concurrency);
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 5)
     throw new Error("--concurrency must be 1 to 5");
@@ -137,10 +82,16 @@ async function main() {
   installNeonFetchRetry();
   const repo = createRepository(env.DATABASE_URL);
 
-  const ids = await airtableLeadIds(
-    { token: env.AIRTABLE_API_TOKEN, base: env.AIRTABLE_BASE_ID, table: env.AIRTABLE_TABLE_NAME },
-    Math.max(...rowNumbers),
-  );
+  const ids = (
+    await fetchAirtableRows(
+      {
+        token: env.AIRTABLE_API_TOKEN,
+        baseId: env.AIRTABLE_BASE_ID,
+        table: env.AIRTABLE_TABLE_NAME,
+      },
+      Math.max(...rowNumbers),
+    )
+  ).map((f) => (typeof f["lead_id"] === "string" && f["lead_id"] ? f["lead_id"] : null));
   const wanted = rowNumbers.map((row) => ({ row, leadId: ids[row - 1] ?? null }));
   const leads = new Map(
     (await repo.listLeadsByLeadIds(wanted.flatMap((w) => (w.leadId ? [w.leadId] : [])))).map(
@@ -186,6 +137,8 @@ async function main() {
 
   for (const { row, lead, r, error } of results) {
     if (!r) {
+      // A failed lead fails the run, so a calling script can tell.
+      process.exitCode = 1;
       process.stdout.write(
         `${pad(String(row), 4)}${pad(lead.fullName ?? "-", 24)}FAILED: ${error}\n`,
       );

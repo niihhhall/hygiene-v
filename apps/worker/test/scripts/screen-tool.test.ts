@@ -32,10 +32,11 @@ describe("screen", () => {
     expect(screen(repo({ language: "Python", license: null }), now, "port").license.ok).toBe(false);
   });
 
-  it("lets a data-only repo pass the language gate", () => {
+  it("fails code use when GitHub detects no language, but passes data use", () => {
     expect(screen(repo({ language: null }), now).language).toEqual({
-      ok: true,
-      value: "data only",
+      ok: false,
+      value: "not detected",
     });
+    expect(screen(repo({ language: null }), now, "data").language.ok).toBe(true);
   });
 });

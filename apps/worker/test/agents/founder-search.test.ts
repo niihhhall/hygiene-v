@@ -149,6 +149,28 @@ describe("rankFounderResults", () => {
       },
     ]);
     expect(out).toEqual({ verdict: "not_found", candidates: [], webSources: [] });
+    // The snippet repeating the name is not company evidence either.
+    const echoed = rankFounderResults(baker, [
+      {
+        kind: "company_profiles",
+        results: [profile("sam-baker-1", "Sam Baker | LinkedIn", "Sam Baker on LinkedIn")],
+      },
+    ]);
+    expect(echoed.verdict).toBe("not_found");
+  });
+
+  it("keeps a review over a later higher-scoring reject for the same profile", () => {
+    const out = rankFounderResults(lead, [
+      {
+        kind: "company_profiles",
+        results: [profile("x-y", "Xavier Young - Owner - Acme | LinkedIn")],
+      },
+      {
+        kind: "name_company_profile",
+        results: [profile("x-y", "Jane Doe - Teacher - Lincoln High | LinkedIn")],
+      },
+    ]);
+    expect(out.candidates.map((c) => c.decision)).toEqual(["review"]);
   });
 
   it("suggests a different accepted profile and keeps company web pages as sources", () => {

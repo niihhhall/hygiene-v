@@ -11,10 +11,7 @@
  * rerun costs no credits. Prints names and links of the checked rows only.
  * Env is read from process.env, then apps/worker/.dev.vars (never printed).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { z } from "zod";
 import {
   buildFounderQueries,
   rankFounderResults,
@@ -29,6 +26,7 @@ import { noopLogger } from "../src/lib/logger";
 import { mapWithConcurrency } from "../src/lib/utils";
 import type { CallContext } from "../src/services/provider-client";
 import { googleSearch } from "../src/services/serp.service";
+import { fetchAirtableRows, loadDevVars, parseRows } from "./lib/cli";
 
 const MAX_ROWS = 25;
 
@@ -39,67 +37,7 @@ const { values: args } = parseArgs({
   },
 });
 
-function loadEnv(): Record<string, string | undefined> {
-  const file = resolve(".dev.vars");
-  const fromFile = existsSync(file)
-    ? Object.fromEntries(
-        readFileSync(file, "utf8")
-          .split(/\r?\n/)
-          .filter((l) => /^[A-Z_]+=/.test(l))
-          .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]),
-      )
-    : {};
-  return { ...fromFile, ...process.env };
-}
-
-/** "5,26-30" → [5, 26, 27, 28, 29, 30]. Spaces also separate (PowerShell turns "a,b" into "a b"). */
-function parseRows(spec: string): number[] {
-  const rows = new Set<number>();
-  for (const part of spec
-    .split(/[\s,]+/)
-    .map((p) => p.trim())
-    .filter(Boolean)) {
-    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
-    if (!m) throw new Error(`--rows: "${part}" is not a row number or range`);
-    const a = Number(m[1]);
-    const b = Number(m[2] ?? m[1]);
-    if (a < 1 || b < a) throw new Error(`--rows: "${part}" is not a valid range`);
-    for (let r = a; r <= b; r++) rows.add(r);
-  }
-  const list = [...rows].sort((x, y) => x - y);
-  if (!list.length || list.length > MAX_ROWS)
-    throw new Error(`--rows must name 1 to ${String(MAX_ROWS)} rows`);
-  return list;
-}
-
-const AirtablePageSchema = z.object({
-  records: z.array(z.object({ fields: z.record(z.string(), z.unknown()) }).loose()),
-  offset: z.string().optional(),
-});
 type Fields = Record<string, unknown>;
-
-async function fetchRows(env: Record<string, string | undefined>, upTo: number): Promise<Fields[]> {
-  const { AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID } = env;
-  if (!AIRTABLE_API_TOKEN || !AIRTABLE_BASE_ID) throw new Error("Airtable keys are required");
-  const table = encodeURIComponent(env["AIRTABLE_TABLE_NAME"] ?? "Leads");
-  const rows: Fields[] = [];
-  let offset: string | undefined;
-  do {
-    const q = new URLSearchParams({ pageSize: "100", view: "Grid view" });
-    if (offset) q.set("offset", offset);
-    const res = await fetch(
-      `https://api.airtable.com/v0/${AIRTABLE_BASE_ID}/${table}?${q.toString()}`,
-      {
-        headers: { authorization: `Bearer ${AIRTABLE_API_TOKEN}` },
-      },
-    );
-    if (!res.ok) throw new Error(`Airtable returned HTTP ${String(res.status)}`);
-    const page = AirtablePageSchema.parse(await res.json());
-    rows.push(...page.records.map((r) => r.fields));
-    offset = page.offset;
-  } while (offset && rows.length < upTo);
-  return rows;
-}
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -128,8 +66,8 @@ const VERDICT_TEXT = {
 } as const;
 
 async function main() {
-  const env = loadEnv();
-  const rowNumbers = parseRows(args.rows);
+  const env: Record<string, string | undefined> = { ...loadDevVars(), ...process.env };
+  const rowNumbers = parseRows(args.rows, MAX_ROWS);
   const parallel = Number(args.parallel);
   if (!Number.isInteger(parallel) || parallel < 1 || parallel > 8)
     throw new Error("--parallel must be 1 to 8");
@@ -138,7 +76,12 @@ async function main() {
     throw new Error("BRIGHTDATA_API_TOKEN and BRIGHTDATA_SERP_ZONE are required");
 
   const started = Date.now();
-  const all = await fetchRows(env, Math.max(...rowNumbers));
+  const { AIRTABLE_API_TOKEN: token, AIRTABLE_BASE_ID: baseId } = env;
+  if (!token || !baseId) throw new Error("Airtable keys are required");
+  const all = await fetchAirtableRows(
+    { token, baseId, table: env["AIRTABLE_TABLE_NAME"] ?? "Leads" },
+    Math.max(...rowNumbers),
+  );
   const leads = rowNumbers.flatMap((row) => {
     const f = all[row - 1];
     return f ? [{ row, lead: toLead(f) }] : [];
@@ -183,8 +126,12 @@ async function main() {
       batches.push({ kind: a.kind, results: a.search.results });
     }
     const outcome = rankFounderResults(lead, batches);
-    tally[outcome.verdict] = (tally[outcome.verdict] ?? 0) + 1;
-    out += `  => ${VERDICT_TEXT[outcome.verdict]}\n`;
+    // Some searches failed and nothing was found: the answer is unknown, not "not found".
+    const incomplete =
+      outcome.verdict === "not_found" && mine.some((a) => a.search.kind === "failed");
+    const verdict = incomplete ? "incomplete" : outcome.verdict;
+    tally[verdict] = (tally[verdict] ?? 0) + 1;
+    out += `  => ${incomplete ? "INCOMPLETE: a search failed; run again (answers are cached)" : VERDICT_TEXT[outcome.verdict]}\n`;
     for (const c of outcome.candidates) {
       out += `     ${c.decision.toUpperCase().padEnd(6)} S=${c.score.toFixed(2)} (N ${c.n.toFixed(2)}, C ${String(c.c)}, T ${String(c.t)}) ${c.name ?? "-"} | ${c.url}\n`;
       out += `            ${c.headline.slice(0, 110)}\n`;

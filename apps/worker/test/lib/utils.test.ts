@@ -22,6 +22,17 @@ describe("mapWithConcurrency", () => {
     expect(a.remaining).toBe(0);
   });
 
+  it("starts no new item after the first rejection", async () => {
+    const started: number[] = [];
+    await expect(
+      mapWithConcurrency([1, 2, 3, 4, 5], 1, (n) => {
+        started.push(n);
+        return n === 2 ? Promise.reject(new Error("boom")) : Promise.resolve(n);
+      }),
+    ).rejects.toThrow("boom");
+    expect(started).toEqual([1, 2]);
+  });
+
   it("rejects a bad limit and handles an empty list", async () => {
     await expect(mapWithConcurrency([1], 0, () => Promise.resolve(1))).rejects.toThrow(RangeError);
     expect(await mapWithConcurrency([], 4, () => Promise.resolve(1))).toEqual([]);

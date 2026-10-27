@@ -121,7 +121,12 @@ export async function prospeoFindEmail(
       payload: body,
       cacheTtlMs: FINDER_CACHE_TTL_MS,
       timeoutMs: TIMEOUT_MS,
-      creditsFor: (b) => (parseProspeo(b, false).kind === "found" ? 1 : 0),
+      // Prospeo charges nothing for a repeat enrichment it marks free_enrichment.
+      creditsFor: (b) =>
+        parseProspeo(b, false).kind === "found" &&
+        (b as { free_enrichment?: unknown } | null)?.free_enrichment !== true
+          ? 1
+          : 0,
     });
     return parseProspeo(res.body, res.fromCache);
   } catch (error) {

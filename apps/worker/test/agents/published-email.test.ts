@@ -72,6 +72,8 @@ describe("confirmCatchAll", () => {
 describe("nickname list", () => {
   it("matches forms beyond the short built-in list", () => {
     expect(nameScore("Abbe Lane", "Abbigail Lane")).toBe(1);
+    // Nicknames apply to the first name only: "Rich" as a surname is not "Richard".
+    expect(nameScore("Jane Rich", "Jane Richard")).toBeCloseTo(1 / 3);
     expect(nameScore("Jane Lane", "Margaret Lane")).toBeCloseTo(1 / 3);
   });
 });

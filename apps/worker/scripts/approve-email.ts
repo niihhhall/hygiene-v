@@ -18,8 +18,6 @@
  * Env is read from process.env, then apps/worker/.dev.vars (never printed). Prints masked
  * emails only. Never sends email.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   maskEmailForLog,
@@ -35,7 +33,7 @@ import { noopLogger } from "../src/lib/logger";
 import { mergeNotes } from "../src/pipeline/lead-hygiene";
 import { buildServices } from "../src/pipeline/services";
 import { createVerifier, VERIFIER_SPECS } from "../src/services/email-verifiers.service";
-import { installNeonFetchRetry, safeErrorMessage } from "./lib/cli";
+import { fetchAirtableRows, installNeonFetchRetry, loadDevVars, safeErrorMessage } from "./lib/cli";
 
 const { values: args } = parseArgs({
   options: {
@@ -48,18 +46,6 @@ const { values: args } = parseArgs({
     reject: { type: "string" },
   },
 });
-
-function loadDevVars(): Record<string, string> {
-  const file = resolve(".dev.vars");
-  if (!existsSync(file)) return {};
-  return Object.fromEntries(
-    readFileSync(file, "utf8")
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => /^[A-Z_]+=/.test(l))
-      .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1).trim()]),
-  );
-}
 
 async function main() {
   const row = Number(args.row);
@@ -78,14 +64,11 @@ async function main() {
   const repo = createRepository(env.DATABASE_URL);
   const s = buildServices(env, repo, noopLogger);
 
-  const q = new URLSearchParams({ pageSize: "100", view: "Grid view" });
-  const res = await fetch(
-    `https://api.airtable.com/v0/${env.AIRTABLE_BASE_ID}/${encodeURIComponent(env.AIRTABLE_TABLE_NAME)}?${q.toString()}`,
-    { headers: { authorization: `Bearer ${env.AIRTABLE_API_TOKEN}` } },
+  const rows = await fetchAirtableRows(
+    { token: env.AIRTABLE_API_TOKEN, baseId: env.AIRTABLE_BASE_ID, table: env.AIRTABLE_TABLE_NAME },
+    row,
   );
-  if (!res.ok) throw new Error(`Airtable returned HTTP ${String(res.status)}`);
-  const page = (await res.json()) as { records: { fields: Record<string, unknown> }[] };
-  const leadId = page.records[row - 1]?.fields["lead_id"];
+  const leadId = rows[row - 1]?.["lead_id"];
   const lead = typeof leadId === "string" ? await repo.getLeadByLeadId(leadId) : null;
   if (!lead) throw new Error(`row ${String(row)}: lead not found`);
   if (lead.emailStatus !== "catch_all_manual_review")
@@ -93,12 +76,22 @@ async function main() {
       `row ${String(row)}: not a catch-all lead (${lead.emailStatus}); nothing to approve`,
     );
 
-  const note = (lead.notes ?? "")
-    .split("; ")
-    .filter((n) => n.includes("email finder suggestion"))
+  // The newest suggestion that the owner has not rejected. A rejection note also contains
+  // "email finder suggestion <address> rejected", so rejected addresses are collected first.
+  const notes = (lead.notes ?? "").split("; ");
+  const rejectedEmails = new Set(
+    notes.flatMap((n) => {
+      const m = /email finder suggestion (\S+@\S+) rejected/.exec(n);
+      return m?.[1] ? [m[1].toLowerCase()] : [];
+    }),
+  );
+  const email = notes
+    .filter((n) => n.includes("email finder suggestion") && !/\srejected\b/.test(n))
+    .map((n) => /suggestion (\S+@\S+)/.exec(n)?.[1]?.toLowerCase())
+    .filter((e): e is string => !!e && !rejectedEmails.has(e))
     .at(-1);
-  const email = note ? /suggestion (\S+@\S+)/.exec(note)?.[1]?.toLowerCase() : undefined;
-  if (!email) throw new Error(`row ${String(row)}: no email finder suggestion in the notes`);
+  if (!email)
+    throw new Error(`row ${String(row)}: no email finder suggestion left to approve or reject`);
   const day = new Date().toISOString().slice(0, 10);
   const syncToAirtable = async () => {
     const sync = s.review

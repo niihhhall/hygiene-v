@@ -347,6 +347,33 @@ describe("runLeadHygiene", () => {
     expect(r.nextAction).toBe("manual_review");
   });
 
+  it("never selects an old guess when the owner-typed email of an email_changed lead fails", async () => {
+    await repo.upsertLead(normalizedLead({ lead_id: "L-10", campaign_status: "email_changed" }));
+    const lead = (await repo.getLeadByLeadId("L-10"))!;
+    await repo.upsertCandidates(lead.id, [
+      {
+        candidateEmail: "jd.typed@acme.com",
+        pattern: null,
+        source: "manual",
+        confidenceScore: 90,
+        isRoleAddress: false,
+      },
+      {
+        candidateEmail: "jane.doe@acme.com",
+        pattern: "first.last",
+        source: "pattern",
+        confidenceScore: 60,
+        isRoleAddress: false,
+      },
+    ]);
+    const r = await runLeadHygiene(services(scriptedFixtures()), "L-10", inlineSteps, {
+      runKey: "r1",
+    });
+    expect(r.verifiedEmail).toBeNull();
+    const pattern = r.candidates.find((c) => c.email === "jane.doe@acme.com");
+    expect(pattern?.status).toBe("pending");
+  });
+
   it("treats an Airtable failure as non-fatal", async () => {
     const review: ReviewSink = { syncLead: () => Promise.reject(new Error("airtable down")) };
     const r = await runLeadHygiene(services(scriptedFixtures(), review), "L-1", inlineSteps, {
