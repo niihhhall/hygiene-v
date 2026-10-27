@@ -46,6 +46,11 @@ to date after every piece of work (see `conventions.md`).
     - Empty answers are retried, with at most 4 searches at a time.
   - It also lists other people at the company with a founder title for review (one lead:
     one more Fractional CFO at the same firm).
+  - Rows 31 to 40: Bright Data open is the main check (8 of 10 pass, now counting the
+    company named in the profile's About text). Google search alone found only 5 of 10, so
+    it is the second check, used when the profile's current company differs. One more lead
+    was confirmed from the firm's own team page; one stays manual_review (profile shows
+    another employer and the firm website blocks all access). Result: 9 of 10 verified.
 - Do not run the repository contract test against this database: it TRUNCATEs every table.
   It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
 - M7: Monitoring & CRM: MARKEYE-94 Sentry is Done (PR #6). MARKEYE-95 Attio scope decision

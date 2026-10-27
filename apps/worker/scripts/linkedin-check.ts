@@ -146,14 +146,22 @@ async function checkRow(
 
   // 4. match
   const n = nameScore(name, c.profile.fullName);
-  const co = companyMatch(
+  const top = companyMatch(
     company,
     domain,
     `${c.profile.currentCompany ?? ""} ${c.profile.currentTitle ?? ""}`,
   );
+  // Founders often list another job as "current company" and name their own firm in the
+  // About text ("Founder of X"), so the About text also counts as a company match.
+  const about = c.profile.intentSignals
+    .filter((s) => s.type === "about")
+    .map((s) => s.text)
+    .join(" ");
+  const inAbout = !top && companyMatch(company, domain, about);
+  const co = top || inAbout;
   const pass = n >= 0.5 && co;
   write(
-    `  4 match:       ${pass ? "PASS" : "CHECK"}  name ${n.toFixed(2)} (profile: ${c.profile.fullName ?? "-"}) | company ${co ? "yes" : "no"} (profile: ${c.profile.currentCompany ?? "-"}${c.profile.currentTitle ? `, ${c.profile.currentTitle}` : ""})\n`,
+    `  4 match:       ${pass ? "PASS" : "CHECK"}  name ${n.toFixed(2)} (profile: ${c.profile.fullName ?? "-"}) | company ${top ? "yes" : inAbout ? "yes, in About" : "no"} (profile: ${c.profile.currentCompany ?? "-"}${c.profile.currentTitle ? `, ${c.profile.currentTitle}` : ""})\n`,
   );
   return { text: out, pass };
 }
