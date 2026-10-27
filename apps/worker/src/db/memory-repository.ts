@@ -325,8 +325,10 @@ export class MemoryRepository implements Repository {
   insertFinishedAgentRuns(runs: readonly (NewAgentRun & FinishAgentRun)[]): Promise<void> {
     // Replace, don't append: same (runKey, agentName, leadId) as an earlier call is overwritten.
     for (const [id, existing] of [...this.runs]) {
+      // Same rule as DrizzleRepository: rows without a run key or lead are never replaced.
       if (
         existing.runKey !== null &&
+        existing.leadId !== null &&
         runs.some(
           (r) =>
             r.runKey === existing.runKey &&

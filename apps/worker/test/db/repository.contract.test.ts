@@ -350,6 +350,7 @@ describe.each(implementations)("%s", (_name, impl) => {
         },
       ]);
       expect(await repo.listAgentRuns(lead.id)).toHaveLength(1);
+
       const [run] = await repo.listAgentRuns(lead.id);
       expect(run).toMatchObject({
         agentName: "normalizer",

@@ -97,7 +97,9 @@ function parseLimit(value: string | undefined): number | undefined {
 }
 
 async function main() {
-  const env = parseEnv({ ...loadDevVars(), ...process.env });
+  // The import calls no paid provider, so parse as dry_run: live mode would demand Inngest,
+  // Bright Data and verifier keys this command never uses. Airtable is called directly below.
+  const env = parseEnv({ ...loadDevVars(), ...process.env, RUN_MODE: "dry_run" });
   if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required (env or apps/worker/.dev.vars)");
   const withAirtable = !args["no-airtable"];
   if (withAirtable && !(env.AIRTABLE_API_TOKEN && env.AIRTABLE_BASE_ID))
