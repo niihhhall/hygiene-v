@@ -134,7 +134,7 @@ async function main() {
   );
   for (const r of result.invalidRows)
     process.stdout.write(
-      `  invalid row ${r.row_number}: ${r.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}\n`,
+      `  invalid row ${r.row_number}: problem in ${r.issues.map((i) => i.path.join(".") || "row").join(", ")}\n`,
     );
 
   if (!withAirtable || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID) {
