@@ -79,7 +79,13 @@ export function buildServices(
     if (!live) return undefined;
     let l = limiters.get(provider);
     if (!l) {
-      const rps = provider === "brightdata" ? env.BRIGHTDATA_RPS : env.VERIFIER_RPS;
+      // Prospeo answered 429 at 2 requests per second in the first live test (2026-10-27).
+      const rps =
+        provider === "brightdata"
+          ? env.BRIGHTDATA_RPS
+          : provider === "prospeo" || provider === "hunter"
+            ? Math.min(1, env.VERIFIER_RPS)
+            : env.VERIFIER_RPS;
       l = new TokenBucket({ ratePerSecond: rps, clock });
       limiters.set(provider, l);
     }

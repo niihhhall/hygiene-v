@@ -256,7 +256,9 @@ describe("runLeadHygiene", () => {
         runKey: "r1",
       });
       expect(r).toMatchObject({ emailStatus: "verified", verifiedEmail: "jdoe@acme.com" });
-      expect((await repo.getLeadByLeadId("L-1"))?.notes).toContain("prospeo named this one");
+      const notes = (await repo.getLeadByLeadId("L-1"))?.notes ?? "";
+      expect(notes).toContain("prospeo named this one");
+      expect(notes).not.toContain("choose one manually");
       // Prospeo answered, so Hunter was not asked.
       expect(fx.respond.mock.calls.some((c) => c[0] === "hunter")).toBe(false);
     });

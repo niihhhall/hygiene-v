@@ -67,6 +67,12 @@ const NO_VERIFY: Record<string, string> = {
 
 const NOTE_SEPARATOR = "; ";
 const splitNotes = (n: string | null) => (n ? n.split(NOTE_SEPARATOR).filter(Boolean) : []);
+/** Once a lead is verified, an earlier "choose one manually" note no longer applies. */
+export function dropStaleReviewNotes(notes: string | null): string | null {
+  const kept = splitNotes(notes).filter((n) => !n.includes("choose one manually"));
+  return kept.length ? kept.join(NOTE_SEPARATOR) : null;
+}
+
 /** Appends each note once. The separator inside a note is escaped so notes stay atomic. */
 export function mergeNotes(existing: string | null, add: readonly string[]): string | null {
   const all = [...splitNotes(existing)];
@@ -335,10 +341,10 @@ export async function runLeadHygiene(
       verifiedEmail: selected?.candidateEmail ?? null,
       nextAction: decision.nextAction,
       hygieneStatus: "complete",
-      notes: mergeNotes(lead.notes, [
-        ...(verification?.notes ?? []),
-        ...(skipReason ? [skipReason] : []),
-      ]),
+      notes: mergeNotes(
+        emailStatus === "verified" ? dropStaleReviewNotes(lead.notes) : lead.notes,
+        [...(verification?.notes ?? []), ...(skipReason ? [skipReason] : [])],
+      ),
       airtableSyncStatus: s.review ? "pending" : "skipped",
     });
     return decision;
