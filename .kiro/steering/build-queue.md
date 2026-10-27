@@ -26,8 +26,7 @@ to date after every piece of work (see `conventions.md`).
   recorded as 0; the LinkedIn name for a one-word CSV name can end in a credential (`First Last, CPA`) and the tool used `CPA` as the last name, so 4 of 5 email guesses for that lead were junk. One fix PR is proposed, waiting for the owner's OK.
 - Parallel test (2026-10-27, about $0.07 spent): no LinkedIn URL and no email found for the 2 test leads. The lead without a LinkedIn link turned out to have the wrong contact name in the CSV; the owner found the founder's profile by hand and corrected name, title and LinkedIn in Airtable. Airtable edits to system-owned columns are overwritten by the next sync, so the correction was also applied in Neon (profile live, name and company match). That lead stays in manual_review (past campaign said the email changed).
 - Owner corrected Airtable rows 1 to 3, 12, 14 and 19 by hand (name, company, LinkedIn, email). Those 6 emails are saved in Neon as `manual` candidates, status pending, not yet verified. Rows 4 to 9 checked on 2026-10-27 with the owner's founder-search method: 1 ready, 2 manual_review (catch-all domain; hidden LinkedIn and the contact is an analyst, not the founder), 3 exclude (past reply not interested). 3 Bouncer credits used, so 42 left. Proposed founder-discovery step is on MARKEYE-102 (needs a PR).
-- Founder search, MARKEYE-102 (step-by-step test, 2026-10-27; branch `markeye-102-linkedin-check`,
-  committed, not pushed, no PR yet):
+- Founder search, MARKEYE-102 (step-by-step test, 2026-10-27; merged in PR #8, issue Done):
   - Step 1, link format: rows 26 to 30, all in the right form.
   - Step 2, Bright Data batch (one trigger for all URLs): 5 profiles in 31 s, all live and
     matching, Airtable synced. A plain no-login open got HTTP 999 on 4 of 5, so Bright Data
