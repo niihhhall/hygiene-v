@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapWithConcurrency } from "../../src/lib/utils";
+import { CallAllowance, mapWithConcurrency } from "../../src/lib/utils";
 
 describe("mapWithConcurrency", () => {
   it("keeps input order and never runs more than the limit at once", async () => {
@@ -14,6 +14,12 @@ describe("mapWithConcurrency", () => {
     });
     expect(out).toEqual([0, 10, 20, 30, 40]);
     expect(peak).toBe(2);
+  });
+
+  it("CallAllowance stops at its maximum", () => {
+    const a = new CallAllowance(2);
+    expect([a.take(), a.take(), a.take()]).toEqual([true, true, false]);
+    expect(a.remaining).toBe(0);
   });
 
   it("rejects a bad limit and handles an empty list", async () => {

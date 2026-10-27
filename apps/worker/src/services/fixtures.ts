@@ -134,8 +134,43 @@ function serpBody(query: string): unknown {
   };
 }
 
+/** Prospeo by LinkedIn URL: no match for ~60%, else a verified address on a fixture domain. */
+function prospeoBody(payload: unknown): FixtureResponse {
+  const data = (payload as { data?: unknown } | null)?.data;
+  const url = field(data, "linkedin_url");
+  if (bucket(`prospeo:${url}`) < 60)
+    return { status: 400, body: { _fixture: true, error: true, error_code: "NO_MATCH" } };
+  return {
+    status: 200,
+    body: {
+      _fixture: true,
+      error: false,
+      person: { email: { status: "VERIFIED", revealed: true, email: "person@fixture.invalid" } },
+    },
+  };
+}
+
+/** Hunter by name and domain: nothing for ~60%, else first@domain with a score. */
+function hunterBody(payload: unknown): unknown {
+  const domain = field(payload, "domain");
+  const first = field(payload, "first_name").toLowerCase();
+  const b = bucket(`hunter:${first}@${domain}`);
+  if (b < 60 || !first || !domain) return { _fixture: true, data: { email: null, score: null } };
+  return {
+    _fixture: true,
+    data: {
+      email: `${first}@${domain}`,
+      score: b,
+      accept_all: false,
+      verification: { status: "valid" },
+    },
+  };
+}
+
 export const dryRunFixtures: FixtureResponder = {
   respond(provider, endpoint, payload): FixtureResponse {
+    if (provider === "prospeo") return prospeoBody(payload);
+    if (provider === "hunter") return { status: 200, body: hunterBody(payload) };
     if (provider === "brightdata_serp" && endpoint === "/request")
       return { status: 200, body: serpBody(field(payload, "query")) };
     if (provider === "brightdata" && endpoint === "/datasets/v3/scrape")

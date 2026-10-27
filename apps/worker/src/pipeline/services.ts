@@ -8,7 +8,7 @@ import type { Repository } from "../db/repository";
 import { verifierApiKey, type AppEnv } from "../lib/env";
 import type { Logger } from "../lib/logger";
 import { TokenBucket } from "../lib/rate-limit";
-import { systemClock, type Clock } from "../lib/utils";
+import { CallAllowance, systemClock, type Clock } from "../lib/utils";
 import { createAirtableSink } from "../services/airtable.service";
 import type { BrightDataConfig } from "../services/brightdata.service";
 import {
@@ -32,6 +32,12 @@ export interface ReviewSink {
   syncLead(leadId: string, ctx: CallContext): Promise<ReviewSyncResult>;
 }
 
+export interface EmailFinders {
+  prospeo: { apiKey: string } | null;
+  hunter: { apiKey: string } | null;
+  allowance: CallAllowance;
+}
+
 export interface HygieneServices {
   repo: Repository;
   logger: Logger;
@@ -42,6 +48,10 @@ export interface HygieneServices {
   chain: VerificationChain;
   brightdata: BrightDataConfig | null;
   parallel: ParallelConfig | null;
+  /** Caps paid Parallel tasks for this process. */
+  parallelAllowance: CallAllowance;
+  /** Prospeo and Hunter, tried in that order. Null when off. */
+  finders: EmailFinders | null;
   review: ReviewSink | null;
   verifyMode: VerifyMode;
   linkedinTtlMs: number;
@@ -101,6 +111,16 @@ export function buildServices(
     ? { apiKey: live ? (env.PARALLEL_API_KEY ?? "") : DRY }
     : null;
 
+  const finderKey = (key: string | undefined) =>
+    live ? (key ? { apiKey: key } : null) : { apiKey: DRY };
+  const finders: EmailFinders | null = env.EMAIL_FINDERS_ENABLED
+    ? {
+        prospeo: finderKey(env.PROSPEO_API_KEY),
+        hunter: finderKey(env.HUNTER_API_KEY),
+        allowance: new CallAllowance(env.EMAIL_FINDER_MAX_LOOKUPS),
+      }
+    : null;
+
   const review =
     options.review !== undefined
       ? options.review
@@ -130,6 +150,8 @@ export function buildServices(
     }),
     brightdata,
     parallel,
+    parallelAllowance: new CallAllowance(env.PARALLEL_MAX_TASKS),
+    finders,
     review,
     verifyMode: options.verifyMode ?? env.VERIFY_MODE,
     linkedinTtlMs: env.LINKEDIN_RESULT_TTL_DAYS * 24 * 60 * 60 * 1000,

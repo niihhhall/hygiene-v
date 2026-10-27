@@ -59,6 +59,20 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
+/** A count of paid calls one process may still make. `take()` is false once it is used up. */
+export class CallAllowance {
+  private used = 0;
+  constructor(readonly max: number) {}
+  take(): boolean {
+    if (this.used >= this.max) return false;
+    this.used++;
+    return true;
+  }
+  get remaining(): number {
+    return this.max - this.used;
+  }
+}
+
 export function assertNever(value: never, message = "Unexpected value"): never {
   throw new Error(`${message}: ${String(value)}`);
 }

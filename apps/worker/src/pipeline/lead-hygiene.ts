@@ -28,6 +28,8 @@ import { NotFoundError } from "../db/repository";
 import type { LeadRow } from "../db/schema";
 import { lookupLinkedInProfile } from "../services/brightdata.service";
 import { researchEmail } from "../services/parallel.service";
+import { FINDER_STATUSES } from "../agents/email-finder.agent";
+import { runEmailFinders } from "./email-finders";
 import type { CallContext } from "../services/provider-client";
 import type { HygieneServices } from "./services";
 
@@ -190,12 +192,23 @@ export async function runLeadHygiene(
 
   // Leads whose outcome is already decided are not worth credits.
   const lead0 = await requireLead(s, leadId);
-  const skipReason = lead0.campaignStatus ? (NO_VERIFY[lead0.campaignStatus] ?? null) : null;
+  let skipReason = lead0.campaignStatus ? (NO_VERIFY[lead0.campaignStatus] ?? null) : null;
+  // "Email changed" means the old address is gone. A new address typed in by the owner is
+  // exactly what should be checked, so verify it (no new guesses); the lead still goes to
+  // manual review through the outcome rules.
+  let manualOnly = false;
+  if (lead0.campaignStatus === "email_changed") {
+    const typed = (await s.repo.listCandidates(lead0.id)).some((c) => c.source === "manual");
+    if (typed) {
+      skipReason = null;
+      manualOnly = true;
+    }
+  }
 
   // 4. Reconstruct candidates.
   await steps.run("email-reconstruct", async () => {
     const lead = await requireLead(s, leadId);
-    if (skipReason) return { candidates: 0, skipped: true };
+    if (skipReason || manualOnly) return { candidates: 0, skipped: true };
     return withAgentRun(
       s,
       lead,
@@ -258,7 +271,12 @@ export async function runLeadHygiene(
           const deps = { repo: s.repo, chain: s.chain, ctx: leadCtx(lead), clock: s.clock };
           let summary = await verifyLeadEmails(lead, deps, { mode: verifyMode, force });
           const parallel = s.parallel;
-          if (parallel && summary.emailStatus === "no_valid_email" && lead.fullName) {
+          if (
+            parallel &&
+            summary.emailStatus === "no_valid_email" &&
+            lead.fullName &&
+            s.parallelAllowance.take()
+          ) {
             const research = await researchEmail(
               {
                 fullName: lead.fullName,
@@ -280,6 +298,10 @@ export async function runLeadHygiene(
                 notes: [...summary.notes, "parallel research added candidates", ...again.notes],
               };
             }
+          }
+          // Last step: email finder databases (Prospeo, then Hunter).
+          if (s.finders && FINDER_STATUSES.has(summary.emailStatus)) {
+            summary = await runEmailFinders(s, s.finders, lead, summary, deps);
           }
           const { statuses: _statuses, ...rest } = summary;
           return rest;

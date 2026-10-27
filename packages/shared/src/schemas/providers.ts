@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CANDIDATE_SOURCES } from "../constants/statuses";
 import {
   EmailPatternSchema,
   LinkedInResultStatusSchema,
@@ -74,7 +75,7 @@ export type PersonResearchResult = z.infer<typeof PersonResearchResultSchema>;
 export const CandidateDraftSchema = z.object({
   candidateEmail: z.string(),
   pattern: EmailPatternSchema.nullable(),
-  source: z.enum(["pattern", "parallel", "website", "manual"]),
+  source: z.enum(CANDIDATE_SOURCES),
   confidenceScore: z.number().int().min(0).max(100),
   isRoleAddress: z.boolean(),
 });

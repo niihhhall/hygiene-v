@@ -44,6 +44,15 @@ const RawEnvSchema = z.object({
 
   PARALLEL_ENABLED: flag,
   PARALLEL_API_KEY: optionalSecret,
+  /** Most Parallel research tasks one process may start (dollar safety cap). */
+  PARALLEL_MAX_TASKS: positiveInt(25),
+
+  /** Prospeo and Hunter, the last email step (MARKEYE-102). Off by default. */
+  EMAIL_FINDERS_ENABLED: flag,
+  PROSPEO_API_KEY: optionalSecret,
+  HUNTER_API_KEY: optionalSecret,
+  /** Most finder lookups (Prospeo plus Hunter) one process may make. */
+  EMAIL_FINDER_MAX_LOOKUPS: positiveInt(50),
 
   BOUNCER_API_KEY: optionalSecret,
   EMAILABLE_API_KEY: optionalSecret,
@@ -137,6 +146,15 @@ export function parseEnv(source: Record<string, unknown>): AppEnv {
     if (raw.PARALLEL_ENABLED && raw.PARALLEL_API_KEY === undefined) {
       problems.push("PARALLEL_API_KEY is required when PARALLEL_ENABLED=true");
     }
+    if (
+      raw.EMAIL_FINDERS_ENABLED &&
+      raw.PROSPEO_API_KEY === undefined &&
+      raw.HUNTER_API_KEY === undefined
+    ) {
+      problems.push(
+        "PROSPEO_API_KEY or HUNTER_API_KEY is required when EMAIL_FINDERS_ENABLED=true",
+      );
+    }
     if ((raw.AIRTABLE_API_TOKEN === undefined) !== (raw.AIRTABLE_BASE_ID === undefined)) {
       problems.push("AIRTABLE_API_TOKEN and AIRTABLE_BASE_ID must be set together");
     }
@@ -159,6 +177,11 @@ export function configurationStatus(env: AppEnv) {
     inngest: env.INNGEST_EVENT_KEY !== undefined && env.INNGEST_SIGNING_KEY !== undefined,
     brightdata: env.BRIGHTDATA_API_TOKEN !== undefined && env.BRIGHTDATA_DATASET_ID !== undefined,
     parallel: { enabled: env.PARALLEL_ENABLED, configured: env.PARALLEL_API_KEY !== undefined },
+    emailFinders: {
+      enabled: env.EMAIL_FINDERS_ENABLED,
+      prospeo: env.PROSPEO_API_KEY !== undefined,
+      hunter: env.HUNTER_API_KEY !== undefined,
+    },
     airtable: env.airtableEnabled,
     sentry: env.SENTRY_DSN !== undefined,
     verifiers: Object.fromEntries(

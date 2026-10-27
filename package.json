@@ -24,6 +24,7 @@
     "hygiene:inspect": "pnpm --filter @hygiene/worker hygiene:inspect",
     "hygiene:import": "pnpm --filter @hygiene/worker hygiene:import",
     "hygiene:founder-search": "pnpm --filter @hygiene/worker hygiene:founder-search",
+    "hygiene:run-rows": "pnpm --filter @hygiene/worker hygiene:run-rows",
     "hygiene:linkedin-check": "pnpm --filter @hygiene/worker hygiene:linkedin-check",
     "hygiene:sample": "pnpm --filter @hygiene/worker hygiene:sample",
     "hygiene:patterns": "pnpm --filter @hygiene/worker hygiene:patterns"
