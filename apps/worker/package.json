@@ -16,6 +16,7 @@
   "dependencies": {
     "@hygiene/shared": "workspace:*",
     "@neondatabase/serverless": "1.2.0",
+    "@sentry/cloudflare": "11.9.0",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.13",
     "inngest": "4.26.0",

@@ -50,12 +50,19 @@ describe("API", () => {
       ["POST", "/api/leads/L-1/manual-email"],
       ["POST", "/api/leads/import-csv"],
       ["GET", "/api/imports/x"],
+      ["POST", "/api/debug/sentry"],
     ])("rejects %s %s without a valid token", async (method, path) => {
       for (const headers of [{}, { authorization: "Bearer wrong" }, { authorization: TOKEN }]) {
         const res = await app.request(path, { method, headers });
         expect(res.status).toBe(401);
         expect(await res.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
       }
+    });
+
+    it("the Sentry test route throws a data-free error behind auth", async () => {
+      const res = await app.request("/api/debug/sentry", { method: "POST", headers: auth });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: { code: "INTERNAL", message: "internal error" } });
     });
 
     it("fails closed when API_TOKEN is not configured", async () => {

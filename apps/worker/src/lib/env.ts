@@ -75,6 +75,10 @@ const RawEnvSchema = z.object({
   AIRTABLE_BASE_ID: optionalSecret,
   AIRTABLE_TABLE_NAME: z.string().default("Leads"),
 
+  /** Sentry error tracking (MARKEYE-94). Off when empty. The DSN is not a secret per Sentry. */
+  SENTRY_DSN: optionalSecret,
+  SENTRY_ENVIRONMENT: optionalSecret,
+
   HYGIENE_CONCURRENCY: positiveInt(5),
   LINKEDIN_RESULT_TTL_DAYS: positiveInt(30),
 });
@@ -154,6 +158,7 @@ export function configurationStatus(env: AppEnv) {
     brightdata: env.BRIGHTDATA_API_TOKEN !== undefined && env.BRIGHTDATA_DATASET_ID !== undefined,
     parallel: { enabled: env.PARALLEL_ENABLED, configured: env.PARALLEL_API_KEY !== undefined },
     airtable: env.airtableEnabled,
+    sentry: env.SENTRY_DSN !== undefined,
     verifiers: Object.fromEntries(
       env.VERIFIER_CHAIN_REQUESTED.map((v) => [v, env[VERIFIER_KEY[v]] !== undefined]),
     ) as Record<VerifierName, boolean>,

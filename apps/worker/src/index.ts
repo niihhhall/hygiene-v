@@ -2,6 +2,7 @@
  * Cloudflare Worker entry point. `/api/inngest` is served by Inngest (signature-verified with
  * INNGEST_SIGNING_KEY); every other route goes to the Hono API.
  */
+import { withSentry } from "@sentry/cloudflare";
 import { serve } from "inngest/cloudflare";
 import { createApp } from "./api/app";
 import { createRepository, pingDatabase } from "./db/client";
@@ -15,6 +16,7 @@ import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkfl
 import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
 import { createLogger } from "./lib/logger";
+import { sentryOptionsFromRawEnv } from "./lib/sentry";
 import { buildServices } from "./pipeline/services";
 
 function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Response> {
@@ -55,7 +57,7 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
   if (url.pathname === "/api/inngest") {
     const functions = [
       createLeadHygieneWorkflow(inngest, env, services),
-      createCsvImportWorkflow(inngest, services),
+      createCsvImportWorkflow(inngest, env, services),
       createAirtableRetrySweep(inngest, env, services),
     ];
     const strings = Object.fromEntries(
@@ -88,8 +90,14 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
   return Promise.resolve(app.fetch(request));
 }
 
-export default {
-  fetch(request: Request, env: Record<string, unknown>): Promise<Response> {
+const worker: ExportedHandler<Record<string, unknown>> = {
+  fetch(request, env) {
     return handle(request, env);
   },
 };
+
+/**
+ * Sentry wraps the whole Worker (API and Inngest routes), so unhandled errors anywhere are
+ * reported. Disabled when SENTRY_DSN is empty or the environment does not parse.
+ */
+export default withSentry((env: Record<string, unknown>) => sentryOptionsFromRawEnv(env), worker);

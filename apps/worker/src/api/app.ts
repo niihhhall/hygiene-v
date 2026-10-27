@@ -12,10 +12,12 @@ import {
   type ApiErrorCode,
 } from "@hygiene/shared";
 import { Hono, type Context } from "hono";
+import { routePath } from "hono/route";
 import { ZodError } from "zod";
 import { NotFoundError, type Repository } from "../db/repository";
 import type { AgentRunRow, EmailCandidateRow, LeadRow, LinkedInResultRow } from "../db/schema";
 import { configurationStatus, type AppEnv } from "../lib/env";
+import { reportError } from "../lib/sentry";
 import type { Logger } from "../lib/logger";
 import { sha256Hex } from "../lib/utils";
 import { mergeNotes } from "../pipeline/lead-hygiene";
@@ -220,6 +222,11 @@ export function createApp(deps: ApiDeps) {
     if (err instanceof NotFoundError)
       return c.json({ error: { code: "NOT_FOUND", message: err.message } }, 404);
     deps.logger.error("unhandled API error", { error: err, path: c.req.path });
+    reportError(err, {
+      api_path: routePath(c),
+      method: c.req.method,
+      run_mode: deps.env.RUN_MODE,
+    });
     return c.json({ error: { code: "INTERNAL", message: "internal error" } }, 500);
   });
 
@@ -272,6 +279,11 @@ export function createApp(deps: ApiDeps) {
     if (!(await isAuthorized(c, deps.env)))
       throw new ApiError(401, "UNAUTHORIZED", "missing or invalid bearer token");
     return next();
+  });
+
+  /** Sends a test error to Sentry (MARKEYE-94). Bearer token required; contains no data. */
+  app.post("/api/debug/sentry", () => {
+    throw new Error("Sentry test error from hygiene-v (safe to ignore)");
   });
 
   app.post("/api/leads/import-csv", async (c) => {

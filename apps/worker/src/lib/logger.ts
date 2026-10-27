@@ -67,9 +67,24 @@ const MAX_DEPTH = 6;
 
 /** Returns a log-safe deep copy: secrets redacted, payloads omitted, emails masked. */
 export function redact(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+  return redactTo(value, MAX_DEPTH, depth, seen);
+}
+
+/**
+ * Same scrubbing as `redact`, but deep enough for error-tracking events (Sentry nests stack
+ * frames about 7 levels down; the log depth limit would truncate them).
+ */
+export function scrubForTelemetry(value: unknown): unknown {
+  return redactTo(value, TELEMETRY_MAX_DEPTH, 0, new WeakSet<object>());
+}
+
+const TELEMETRY_MAX_DEPTH = 24;
+
+function redactTo(value: unknown, maxDepth: number, depth: number, seen: WeakSet<object>): unknown {
+  const next = (v: unknown) => redactTo(v, maxDepth, depth + 1, seen);
   if (typeof value === "string") return redactString(value);
   if (value === null || typeof value !== "object") return value;
-  if (depth >= MAX_DEPTH) return "[truncated]";
+  if (depth >= maxDepth) return "[truncated]";
   if (seen.has(value)) return "[circular]";
   seen.add(value);
   if (value instanceof Error) {
@@ -80,12 +95,12 @@ export function redact(value: unknown, depth = 0, seen = new WeakSet<object>()):
     };
   }
   if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map((v) => redact(v, depth + 1, seen));
+  if (Array.isArray(value)) return value.map(next);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (OMITTED_KEYS.has(k)) out[k] = "[omitted]";
     else if (isSecretKey(k)) out[k] = "[REDACTED]";
-    else out[k] = redact(v, depth + 1, seen);
+    else out[k] = next(v);
   }
   return out;
 }
