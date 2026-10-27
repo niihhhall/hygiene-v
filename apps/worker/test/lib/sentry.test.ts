@@ -8,6 +8,7 @@ import {
   scrubEvent,
   sentryOptions,
   sentryOptionsFromRawEnv,
+  stripQueryParams,
 } from "../../src/lib/sentry";
 import { reportFunctionFailure } from "../../src/inngest/functions/leadHygieneWorkflow";
 
@@ -94,6 +95,30 @@ describe("scrubEvent", () => {
       lineno: 7,
       vars: { lead: "L-1" },
     });
+  });
+
+  it("drops database query parameters, including in linked causes and breadcrumbs", () => {
+    const failed =
+      'Failed query: insert into "csv_imports" ("csv_text") values ($1)\nparams: lead_id,full_name\nL-1,Jane Doe,jane.doe@acme.com';
+    const out = scrubEvent({
+      exception: {
+        values: [
+          { type: "Error", value: failed },
+          { type: "NeonDbError", value: "cause: " + failed },
+        ],
+      },
+      breadcrumbs: [{ message: failed }],
+    });
+    const text = JSON.stringify(out);
+    expect(text).not.toMatch(/Jane Doe|jane|L-1,/);
+    expect(out.exception.values[0]?.value).toBe(
+      'Failed query: insert into "csv_imports" ("csv_text") values ($1)\nparams: [omitted]',
+    );
+    expect(out.breadcrumbs[0]?.message).toContain("params: [omitted]");
+  });
+
+  it("leaves messages without query parameters alone", () => {
+    expect(stripQueryParams("timeout after 30 s")).toBe("timeout after 30 s");
   });
 
   it("does not change the original event", () => {

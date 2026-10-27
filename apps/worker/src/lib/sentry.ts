@@ -33,9 +33,35 @@ export const NO_REQUEST_DATA = {
   urlQueryParams: false,
 } as const satisfies NonNullable<CloudflareOptions["dataCollection"]>;
 
-/** Scrubs a Sentry event in place of the original. Exported for tests. */
+/**
+ * Drizzle errors read "Failed query: <sql>\nparams: <values>". The values can be a whole
+ * CSV upload or a lead's fields, which key-based scrubbing cannot see inside a message.
+ * Keep the SQL (useful, no data), drop everything from `params:` on.
+ */
+const QUERY_PARAMS = /(^|\n)\s*params:[\s\S]*$/;
+export const PARAMS_OMITTED = "\nparams: [omitted]";
+
+export function stripQueryParams(text: string): string {
+  return text.replace(QUERY_PARAMS, PARAMS_OMITTED);
+}
+
+function mapStrings(value: unknown, fn: (s: string) => string): unknown {
+  if (typeof value === "string") return fn(value);
+  if (Array.isArray(value)) return value.map((v) => mapStrings(v, fn));
+  if (value !== null && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, mapStrings(v, fn)]),
+    );
+  return value;
+}
+
+/**
+ * Scrubs a Sentry event or breadcrumb (returns a copy): logger redaction, then query
+ * parameters removed from every string, including linked error causes, which Sentry stores
+ * as extra entries in `exception.values`. Exported for tests.
+ */
 export function scrubEvent<T>(event: T): T {
-  return scrubForTelemetry(event) as T;
+  return mapStrings(scrubForTelemetry(event), stripQueryParams) as T;
 }
 
 /** Options for `withSentry`. Always a full object, never `undefined` (see SENTRY_DISABLED). */
