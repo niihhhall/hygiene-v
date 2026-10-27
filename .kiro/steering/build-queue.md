@@ -18,9 +18,9 @@ to date after every piece of work (see `conventions.md`).
   (for example Connected, Pending, Tier 1, Call); harmless, owner may delete them. Only the
   default Grid view exists. **2026-10-26: all 243 leads loaded** into Neon (0 invalid, 0
   duplicates) and Airtable (243 rows, 243 unique lead_id, all `airtable_sync_status=synced`).
-  No LinkedIn or email checks run yet. The import script (`hygiene:import`, branch
-  `markeye-73-import-leads`, not yet a PR) is slow (~2 s per Neon query, ~30 min for 243)
-  and stopped once on a dropped DB query; PR must batch writes and retry. MARKEYE-74 to 78
+  No LinkedIn or email checks run yet. `pnpm hygiene:import` (PR #7, merged 2026-10-27)
+  reloads all 243 leads in about 40 s (was ~30 min): bulk upserts, one sync update, retry of
+  dropped network requests only, no lead data in its output. MARKEYE-74 to 78
   Backlog.
 - Do not run the repository contract test against this database: it TRUNCATEs every table.
   It only uses `TEST_DATABASE_URL`, which must point at a throwaway branch.
@@ -34,8 +34,7 @@ to date after every piece of work (see `conventions.md`).
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
 - `main` is green. `pnpm check` passes (401 tests). The dry run is deterministic and needs no
   network.
-- Merged: PR #1 to #6. PR #5: Bright Data timeout fix (live 1-profile test passed in 14 s). PR #6: Sentry (MARKEYE-94 Done), with three privacy fixes from the bots: stays off without scrub hooks, no request data collected, DB query params stripped. Sentry dashboard event not yet confirmed by owner. 413 tests.
-- Open branch markeye-73-import-leads (hygiene:import script) is pushed but not a PR yet; needs batched writes and retry first.
+- Merged: PR #1 to #7. PR #5: Bright Data timeout fix (live 1-profile test passed in 14 s). PR #6: Sentry (MARKEYE-94 Done), with three privacy fixes from the bots: stays off without scrub hooks, no request data collected, DB query params stripped. Sentry dashboard event not yet confirmed by owner. 413 tests.
 - Old: PR #1, #2, #3. Docs now go straight to main; code goes through a PR.
 - Review bots on GitHub: CodeRabbit and Macroscope. CodeRabbit reviewed PR #4 (one wording
   fix in this file, now done). Macroscope reviews when mentioned (@macroscope-app); set Correctness = Always run to make it automatic.
@@ -53,7 +52,6 @@ to date after every piece of work (see `conventions.md`).
 3. MARKEYE-73: collect secrets, Neon `dev` branch + `pnpm db:migrate`, Airtable base and
    fields, import the CSV with `trigger_hygiene=false` (expect 243 rows, 0 invalid, 0
    duplicates).
-4. Import script PR (batched Neon writes, retry), then CodeRabbit + Macroscope review.
 5. MARKEYE-74: confirm live response shapes and resolve every `TODO(confirm-schema)`.
 6. MARKEYE-75: deploy the Worker and register the Inngest app.
 7. MARKEYE-76 (gate): live calibration, 10 leads, exhaustive, about 50 credits.
