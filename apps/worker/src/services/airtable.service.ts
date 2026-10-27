@@ -6,7 +6,7 @@
  * Writes SYSTEM-OWNED fields only — reviewer fields are never in the payload, so manual edits
  * there are never overwritten. Failures are returned, never thrown into the workflow.
  */
-import type { Repository } from "../db/repository";
+import type { AirtableSyncResultRow, Repository } from "../db/repository";
 import type { LeadRow } from "../db/schema";
 import { HttpError, TimeoutError } from "../lib/errors";
 import { systemClock, type Clock } from "../lib/utils";
@@ -169,27 +169,19 @@ export async function syncLeadsToAirtable(
   ctx: CallContext,
   clock: Clock = systemClock,
 ): Promise<AirtableSyncSummary> {
-  let synced = 0;
-  let failed = 0;
+  const outcomes: AirtableSyncResultRow[] = [];
   for (let i = 0; i < leads.length; i += AIRTABLE_BATCH_SIZE) {
     const batch = leads.slice(i, i + AIRTABLE_BATCH_SIZE);
     for (const r of await upsertAirtableBatch(cfg, batch, ctx, clock)) {
       const lead = batch.find((l) => l.leadId === r.leadId);
-      if (!lead) continue;
-      if (r.status === "synced") {
-        synced++;
-        await repo.updateLead(lead.id, {
-          airtableSyncStatus: "synced",
-          lastSyncedAt: new Date(clock.now()),
-          airtableRecordId: r.recordId,
-        });
-      } else {
-        failed++;
-        await repo.updateLead(lead.id, { airtableSyncStatus: "failed" });
-      }
+      if (lead) outcomes.push({ id: lead.id, status: r.status, recordId: r.recordId });
     }
   }
-  return { attempted: leads.length, synced, failed };
+  // One write for all outcomes. If it fails, Airtable already has the rows (upsert on
+  // lead_id) and a rerun or the retry sweep records them; nothing is duplicated.
+  await repo.setAirtableSyncResults(outcomes, new Date(clock.now()));
+  const synced = outcomes.filter((o) => o.status === "synced").length;
+  return { attempted: leads.length, synced, failed: outcomes.length - synced };
 }
 
 /** Retry sweep: re-sync leads whose last sync failed or never ran (MARKEYE-65). */

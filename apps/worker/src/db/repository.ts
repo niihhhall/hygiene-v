@@ -100,10 +100,27 @@ export interface ProviderHealthUpdate {
   creditsRemaining?: number | null;
 }
 
+export interface AirtableSyncResultRow {
+  /** Internal lead uuid. */
+  id: string;
+  status: "synced" | "failed";
+  /** Airtable record id; null keeps the stored one. */
+  recordId: string | null;
+}
+
 export interface Repository {
   // ---- leads ----
   /** Insert or update CSV-derived fields by lead_id. Hygiene results are never overwritten. */
   upsertLead(lead: NormalizedLead): Promise<UpsertLeadResult>;
+  /**
+   * Same as `upsertLead` for many leads in a few statements (bulk import). Results are in
+   * input order. lead_ids must be unique (deduplicate first); duplicates are rejected.
+   */
+  upsertLeads(leads: readonly NormalizedLead[]): Promise<UpsertLeadResult[]>;
+  /** Leads with these external ids, in no particular order; unknown ids are skipped. */
+  listLeadsByLeadIds(leadIds: readonly string[]): Promise<LeadRow[]>;
+  /** Records Airtable sync outcomes for many leads at once. */
+  setAirtableSyncResults(results: readonly AirtableSyncResultRow[], syncedAt: Date): Promise<void>;
   getLeadByLeadId(leadId: string): Promise<LeadRow | null>;
   getLeadById(id: string): Promise<LeadRow | null>;
   updateLead(id: string, patch: LeadPatch): Promise<LeadRow>;
@@ -128,6 +145,8 @@ export interface Repository {
 
   // ---- audit ----
   startAgentRun(run: NewAgentRun): Promise<AgentRunRow>;
+  /** Inserts runs that are already finished (bulk import), in one statement. */
+  insertFinishedAgentRuns(runs: readonly (NewAgentRun & FinishAgentRun)[]): Promise<void>;
   finishAgentRun(id: string, result: FinishAgentRun): Promise<AgentRunRow>;
   listAgentRuns(leadId: string, limit?: number): Promise<AgentRunRow[]>;
 
@@ -169,6 +188,15 @@ export class NotFoundError extends Error {
   override readonly name = "NotFoundError";
   constructor(entity: string, id: string) {
     super(`${entity} not found: ${id}`);
+  }
+}
+
+/** Rejects a bulk upsert with repeated lead_ids (Postgres cannot update a row twice). */
+export function assertUniqueLeadIds(leads: readonly NormalizedLead[]): void {
+  const seen = new Set<string>();
+  for (const l of leads) {
+    if (seen.has(l.lead_id)) throw new Error(`duplicate lead_id in bulk upsert: ${l.lead_id}`);
+    seen.add(l.lead_id);
   }
 }
 

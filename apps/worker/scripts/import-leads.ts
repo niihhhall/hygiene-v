@@ -59,6 +59,22 @@ function loadDevVars(): Record<string, string> {
   );
 }
 
+/**
+ * Neon's HTTP driver sometimes drops a single query (the first full import stopped on one).
+ * Every step here is an idempotent upsert, so the whole step is retried a few times.
+ */
+async function withDbRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (i >= attempts) throw error;
+      process.stderr.write(`database step failed (attempt ${i}/${attempts}); retrying\n`);
+      await new Promise((r) => setTimeout(r, 2000 * i));
+    }
+  }
+}
+
 function parseLimit(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -87,13 +103,18 @@ async function main() {
     options: { trigger_hygiene: false, ...(limit === undefined ? {} : { limit }) },
   });
 
-  const result = await runCsvImport(s, imp.id, inlineSteps, () => Promise.resolve(0), {
-    triggerHygiene: false,
-    ...(limit === undefined ? {} : { limit }),
-  });
+  const started = Date.now();
+  // Safe to repeat: leads upsert on lead_id, so a retried import never duplicates rows.
+  const result = await withDbRetry(() =>
+    runCsvImport(s, imp.id, inlineSteps, () => Promise.resolve(0), {
+      triggerHygiene: false,
+      ...(limit === undefined ? {} : { limit }),
+    }),
+  );
   const sum = result.summary;
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
   process.stdout.write(
-    `\nNeon import ${imp.id}${created ? "" : " (same file as an earlier import)"}\n` +
+    `\nNeon import ${imp.id}${created ? "" : " (same file as an earlier import)"} in ${seconds} s\n` +
       `  rows ${sum.total_rows} · new ${sum.inserted} · updated ${sum.updated} · ` +
       `duplicates ${sum.duplicates} · invalid ${sum.invalid_rows}\n`,
   );
@@ -106,11 +127,13 @@ async function main() {
     process.stdout.write("Airtable: skipped\n\n");
     return;
   }
-  const leads: LeadRow[] = [];
-  for (const id of result.leadIds) {
-    const lead = await repo.getLeadByLeadId(id);
-    if (lead) leads.push(lead);
-  }
+  const byId = new Map(
+    (await withDbRetry(() => repo.listLeadsByLeadIds(result.leadIds))).map((l) => [l.leadId, l]),
+  );
+  const leads: LeadRow[] = result.leadIds.flatMap((id) => {
+    const lead = byId.get(id);
+    return lead ? [lead] : [];
+  });
   // Airtable is a real API even when RUN_MODE is dry_run: nothing here is paid or verified.
   const limiter = new TokenBucket({ ratePerSecond: AIRTABLE_RPS, clock: systemClock });
   const ctx: CallContext = {
@@ -120,6 +143,7 @@ async function main() {
     clock: systemClock,
     limiterFor: () => limiter,
   };
+  const syncStarted = Date.now();
   const at = await syncLeadsToAirtable(
     {
       apiToken: env.AIRTABLE_API_TOKEN,
@@ -131,7 +155,8 @@ async function main() {
     ctx,
   );
   process.stdout.write(
-    `Airtable: ${at.synced} synced · ${at.failed} failed (of ${at.attempted})\n` +
+    `Airtable: ${at.synced} synced · ${at.failed} failed (of ${at.attempted}) in ` +
+      `${((Date.now() - syncStarted) / 1000).toFixed(1)} s\n` +
       (at.failed ? "  failed rows stay airtable_sync_status=failed; rerun this command\n" : "") +
       "\n",
   );
