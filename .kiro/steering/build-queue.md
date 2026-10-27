@@ -99,7 +99,15 @@ to date after every piece of work (see `conventions.md`).
    email, 12 catch-all (finder suggestion in notes, not promoted), 3 excluded. Credits:
    Emailable 32, Prospeo 7, Hunter 10, Parallel 0 (no lead ended no_valid_email). Fixed on
    the way: Prospeo 429 (finders now 1 request per second) and a lone emoji half that made
-   Postgres reject a LinkedIn row. Open: owner rule for catch-all leads (see MARKEYE-102).
+   Postgres reject a LinkedIn row.
+   Catch-all rule (owner OK 2026-10-27), copied from yc-outreach (that repo unchanged): read
+   the firm's own pages (Bright Data unlocker zone `BRIGHTDATA_UNLOCKER_ZONE`) and Google
+   "@domain"; promote a catch-all address only if it is on the firm's own site or two
+   independent sources name it. Run with `--published --finders`. Nickname list vendored
+   (carltonnorthern/nicknames, Apache-2.0). Airtable check after the run: ready_for_phase_2
+   23, manual_review 14 (11 catch-all, 3 with an email but another reason), exclude 3. Only 1
+   catch-all lead was confirmed; most firm sites gave 0 to 2 readable pages and no personal
+   address. Rows 7 to 9 (excluded) show an email in Airtable that Neon does not have.
 7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 8. MARKEYE-95 then 96: Attio CRM.
 9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
