@@ -93,6 +93,13 @@ to date after every piece of work (see `conventions.md`).
       a dollar cap). Any email it finds is checked again by the checkers.
    5. Parallel finds nothing: the lead is no_valid_email. Skip excluded leads (no credits).
    Owner approves each live step. Outreach drafts are Phase 2, not built here.
+   Built and run on 2026-10-27 (`pnpm hygiene:run-rows -- --rows "..." --live --parallel
+   --finders`; it reads leads from Neon and never rewrites them from the CSV). Checker order
+   is now Emailable, Kickbox, Bouncer. Result for the first 40 rows: 25 with a verified
+   email, 12 catch-all (finder suggestion in notes, not promoted), 3 excluded. Credits:
+   Emailable 32, Prospeo 7, Hunter 10, Parallel 0 (no lead ended no_valid_email). Fixed on
+   the way: Prospeo 429 (finders now 1 request per second) and a lone emoji half that made
+   Postgres reject a LinkedIn row. Open: owner rule for catch-all leads (see MARKEYE-102).
 7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 8. MARKEYE-95 then 96: Attio CRM.
 9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
