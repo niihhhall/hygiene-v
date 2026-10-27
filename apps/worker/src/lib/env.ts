@@ -39,6 +39,8 @@ const RawEnvSchema = z.object({
   BRIGHTDATA_API_TOKEN: optionalSecret,
   BRIGHTDATA_DATASET_ID: optionalSecret,
   BRIGHTDATA_RPS: z.coerce.number().positive().default(1),
+  /** Name of the Bright Data SERP API zone used for founder searches (MARKEYE-102). */
+  BRIGHTDATA_SERP_ZONE: optionalSecret,
 
   PARALLEL_ENABLED: flag,
   PARALLEL_API_KEY: optionalSecret,

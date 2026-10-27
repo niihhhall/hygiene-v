@@ -118,8 +118,26 @@ function linkedinBody(url: string): unknown {
   ];
 }
 
+/** Google results in Bright Data's `brd_json=1` shape: none for ~30% of queries, else one profile. */
+function serpBody(query: string): unknown {
+  const b = bucket(`serp:${query}`);
+  if (b < 30) return { _fixture: true, organic: [] };
+  return {
+    _fixture: true,
+    organic: [
+      {
+        link: `https://www.linkedin.com/in/fixture-person-${String(b)}`,
+        title: "Fixture Person - Owner - Fixture Company | LinkedIn",
+        description: "Fixture result generated for dry run.",
+      },
+    ],
+  };
+}
+
 export const dryRunFixtures: FixtureResponder = {
   respond(provider, endpoint, payload): FixtureResponse {
+    if (provider === "brightdata_serp" && endpoint === "/request")
+      return { status: 200, body: serpBody(field(payload, "query")) };
     if (provider === "brightdata" && endpoint === "/datasets/v3/scrape")
       return { status: 200, body: linkedinBody(field(payload, "url")) };
     if (["bouncer", "emailable", "kickbox", "zerobounce"].includes(provider))
