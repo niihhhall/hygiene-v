@@ -9,12 +9,13 @@
  *   --live             real provider calls; results saved to Neon and synced to Airtable
  *   --verify-mode      learned_order (default) or exhaustive
  *   --parallel         turn on Parallel research for leads with no valid email
+ *   --published        look for the address on the firm's site and Google "@domain"
  *   --finders          turn on Prospeo and Hunter as the last step
  *   --all              also rerun leads that already have an email or are excluded
  *   --concurrency 3    leads at the same time (1 to 5)
  *
  * Email order per lead: guesses from the verified name → checkers (VERIFIER_CHAIN order) →
- * Parallel → Prospeo → Hunter. Caps: VERIFICATION_CREDIT_BUDGET, PARALLEL_MAX_TASKS,
+ * Parallel → published search → Prospeo → Hunter. Caps: VERIFICATION_CREDIT_BUDGET, PARALLEL_MAX_TASKS,
  * EMAIL_FINDER_MAX_LOOKUPS. Never sends email. Prints masked emails only.
  * Env is read from process.env, then apps/worker/.dev.vars (never printed).
  */
@@ -38,6 +39,7 @@ const { values: args } = parseArgs({
     "verify-mode": { type: "string", default: "learned_order" },
     parallel: { type: "boolean", default: false },
     finders: { type: "boolean", default: false },
+    published: { type: "boolean", default: false },
     all: { type: "boolean", default: false },
     concurrency: { type: "string", default: "3" },
   },
@@ -127,6 +129,7 @@ async function main() {
     VERIFY_MODE: verifyMode,
     PARALLEL_ENABLED: args.parallel ? "true" : "false",
     EMAIL_FINDERS_ENABLED: args.finders ? "true" : "false",
+    PUBLISHED_SEARCH_ENABLED: args.published ? "true" : "false",
   });
   if (!env.DATABASE_URL || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID)
     throw new Error("DATABASE_URL and the Airtable keys are required");

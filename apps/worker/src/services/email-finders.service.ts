@@ -22,6 +22,8 @@ export const FINDER_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 30_000;
 
 export type FinderProvider = "prospeo" | "hunter";
+/** Where a found address came from: a finder, or the published search. */
+export type AddressSource = FinderProvider | "website" | "public_web";
 
 export interface FinderPerson {
   firstName: string | null;
@@ -33,7 +35,7 @@ export interface FinderPerson {
 export type FinderLookup =
   | {
       kind: "found";
-      provider: FinderProvider;
+      provider: AddressSource;
       email: string;
       /** The provider checked the address itself and reports it deliverable. */
       verified: boolean;
@@ -42,6 +44,8 @@ export type FinderLookup =
       /** The provider says the domain accepts every address. */
       acceptAll: boolean | null;
       fromCache: boolean;
+      /** Public web pages the provider saw the address on (Hunter), else null. */
+      publicSources: number | null;
     }
   | { kind: "not_found"; provider: FinderProvider; reason: string }
   /** No answer about the person (auth, credits, network): try the next finder. */
@@ -94,6 +98,7 @@ export function parseProspeo(body: unknown, fromCache: boolean): FinderLookup {
     score: null,
     acceptAll: null,
     fromCache,
+    publicSources: null,
   };
 }
 
@@ -145,6 +150,7 @@ const HunterSchema = z
         email: z.string().nullish(),
         score: z.number().nullish(),
         accept_all: z.boolean().nullish(),
+        sources: z.array(z.unknown()).nullish(),
         verification: z.object({ status: z.string().nullish() }).loose().nullish(),
       })
       .loose()
@@ -166,6 +172,7 @@ export function parseHunter(body: unknown, fromCache: boolean): FinderLookup {
     score: h.data.data?.score ?? null,
     acceptAll: h.data.data?.accept_all ?? null,
     fromCache,
+    publicSources: h.data.data?.sources?.length ?? 0,
   };
 }
 

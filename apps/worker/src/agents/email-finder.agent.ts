@@ -15,7 +15,7 @@
  */
 import { isRoleAddress, type EmailStatus } from "@hygiene/shared";
 import type { EmailCandidateRow, LeadRow } from "../db/schema";
-import type { FinderLookup, FinderProvider } from "../services/email-finders.service";
+import type { AddressSource, FinderLookup } from "../services/email-finders.service";
 import { isPromotable } from "./email-verification.agent";
 
 export type FoundLookup = Extract<FinderLookup, { kind: "found" }>;
@@ -27,7 +27,7 @@ export const FINDER_STATUSES: ReadonlySet<EmailStatus> = new Set([
 ]);
 
 export type FinderResolution =
-  | { action: "tie_break"; email: string; providers: FinderProvider[] }
+  | { action: "tie_break"; email: string; providers: AddressSource[] }
   | { action: "add_candidates"; found: FoundLookup[] }
   | { action: "suggest"; email: string; note: string }
   | { action: "none"; note: string };

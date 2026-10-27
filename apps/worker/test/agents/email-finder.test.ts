@@ -24,6 +24,7 @@ const found = (
   score: provider === "hunter" ? 92 : null,
   acceptAll: null,
   fromCache: false,
+  publicSources: null,
 });
 const cand = (candidateEmail: string, verificationStatus: string) => ({
   candidateEmail,

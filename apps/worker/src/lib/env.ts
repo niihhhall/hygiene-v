@@ -41,6 +41,10 @@ const RawEnvSchema = z.object({
   BRIGHTDATA_RPS: z.coerce.number().positive().default(1),
   /** Name of the Bright Data SERP API zone used for founder searches (MARKEYE-102). */
   BRIGHTDATA_SERP_ZONE: optionalSecret,
+  /** Name of the Bright Data Web Unlocker zone used to read firm websites (MARKEYE-102). */
+  BRIGHTDATA_UNLOCKER_ZONE: optionalSecret,
+  /** Look for the person's address on the firm's site and the public web. Off by default. */
+  PUBLISHED_SEARCH_ENABLED: flag,
 
   PARALLEL_ENABLED: flag,
   PARALLEL_API_KEY: optionalSecret,
@@ -145,6 +149,9 @@ export function parseEnv(source: Record<string, unknown>): AppEnv {
     }
     if (raw.PARALLEL_ENABLED && raw.PARALLEL_API_KEY === undefined) {
       problems.push("PARALLEL_API_KEY is required when PARALLEL_ENABLED=true");
+    }
+    if (raw.PUBLISHED_SEARCH_ENABLED && raw.BRIGHTDATA_UNLOCKER_ZONE === undefined) {
+      problems.push("BRIGHTDATA_UNLOCKER_ZONE is required when PUBLISHED_SEARCH_ENABLED=true");
     }
     if (
       raw.EMAIL_FINDERS_ENABLED &&

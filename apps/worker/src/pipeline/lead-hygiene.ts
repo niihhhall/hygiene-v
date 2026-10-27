@@ -306,8 +306,8 @@ export async function runLeadHygiene(
             }
           }
           // Last step: email finder databases (Prospeo, then Hunter).
-          if (s.finders && FINDER_STATUSES.has(summary.emailStatus)) {
-            summary = await runEmailFinders(s, s.finders, lead, summary, deps);
+          if ((s.finders || s.published) && FINDER_STATUSES.has(summary.emailStatus)) {
+            summary = await runEmailFinders(s, lead, summary, deps);
           }
           const { statuses: _statuses, ...rest } = summary;
           return rest;
@@ -327,7 +327,14 @@ export async function runLeadHygiene(
       emailStatus,
       candidateStatuses: candidates.map((c) => c.verificationStatus as VerificationStatus),
     });
-    const selected = candidates.find((c) => c.isSelected && isPromotable(c, lead)) ?? null;
+    // A catch-all address is selected only after confirmCatchAll found strong evidence.
+    const selected =
+      candidates.find(
+        (c) =>
+          c.isSelected &&
+          (isPromotable(c, lead) ||
+            (emailStatus === "verified" && c.verificationStatus === "catch_all")),
+      ) ?? null;
     await withAgentRun(
       s,
       lead,

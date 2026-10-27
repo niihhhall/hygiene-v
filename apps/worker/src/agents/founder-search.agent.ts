@@ -19,6 +19,7 @@
  * A result is `accept` only at S >= 0.75 with C = 1. Every result stays a suggestion that
  * Bright Data and a human still confirm; nothing here changes a lead.
  */
+import { NICKNAME_PAIRS } from "../data/nicknames.generated";
 import { normalizeLinkedInUrl, stripNameSuffixes } from "./normalizer.agent";
 
 export const SCORE_WEIGHTS = { name: 0.45, company: 0.35, title: 0.2 } as const;
@@ -212,9 +213,36 @@ export const NICKNAMES: Readonly<Record<string, string>> = {
   barb: "barbara",
 };
 
-const formalName = (w: string) => NICKNAMES[w] ?? w;
+/** Every name linked to a name in the vendored nickname list (both directions). */
+const NAME_LINKS: ReadonlyMap<string, ReadonlySet<string>> = (() => {
+  const m = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    const s = m.get(a) ?? new Set<string>();
+    s.add(b);
+    m.set(a, s);
+  };
+  for (const [formal, nick] of [
+    ...NICKNAME_PAIRS,
+    ...Object.entries(NICKNAMES).map(([n, f]) => [f, n] as const),
+  ]) {
+    link(formal, nick);
+    link(nick, formal);
+  }
+  return m;
+})();
 
-/** The other common form of a first name ("bob" → "robert", "robert" → "bob"), if any. */
+/** A first name and all its nickname or formal forms ("robert" → robert, bob, rob, ...). */
+export function firstNameForms(first: string): string[] {
+  const f = first.toLowerCase();
+  return [f, ...(NAME_LINKS.get(f) ?? [])];
+}
+
+/** True when two first names are the same person's forms ("bob" and "robert"). */
+export function sameFirstName(a: string, b: string): boolean {
+  return a === b || (NAME_LINKS.get(a)?.has(b) ?? false);
+}
+
+/** The usual other form of a first name for searching ("bob" → "robert"), if any. */
 export function alternateFirstName(first: string): string | null {
   const w = first.toLowerCase();
   if (NICKNAMES[w]) return NICKNAMES[w];
@@ -228,14 +256,23 @@ export function nameTokens(name: string | null | undefined): string[] {
 
 /**
  * Share of name words both names have (Jaccard): "Jane Doe" vs "Jane Ann Doe" = 2/3.
- * Initials are ignored and nicknames count as their formal name ("Bob" = "Robert").
+ * Initials are ignored and nickname forms count as the same word ("Bob" = "Robert", using
+ * about 2,800 name pairs from the vendored nickname list).
  */
 export function nameScore(a: string | null | undefined, b: string | null | undefined): number {
-  const x = new Set(nameTokens(a).map(formalName));
-  const y = new Set(nameTokens(b).map(formalName));
-  if (!x.size || !y.size) return 0;
-  const both = [...x].filter((w) => y.has(w)).length;
-  return both / new Set([...x, ...y]).size;
+  const x = [...new Set(nameTokens(a))];
+  const y = [...new Set(nameTokens(b))];
+  if (!x.length || !y.length) return 0;
+  const used = new Set<number>();
+  let both = 0;
+  for (const w of x) {
+    const i = y.findIndex((v, j) => !used.has(j) && sameFirstName(w, v));
+    if (i >= 0) {
+      used.add(i);
+      both++;
+    }
+  }
+  return both / (x.length + y.length - both);
 }
 
 /** "Rossi CPA, LLC" → "Rossi CPA". Quotes are removed so the query stays valid. */

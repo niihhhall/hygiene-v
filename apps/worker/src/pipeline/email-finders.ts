@@ -1,10 +1,16 @@
 /**
- * Email finder step (MARKEYE-102): Prospeo, then Hunter, for a lead the guesses, the
- * checkers and Parallel could not settle. Decisions live in agents/email-finder.agent.ts.
+ * Last email steps (MARKEYE-102) for a lead the guesses, the checkers and Parallel could not
+ * settle (no_valid_email, multiple_valid, catch_all):
  *
- * Credits: Hunter is asked only when Prospeo gave no usable answer, or as a second opinion
- * on a catch-all domain. Every lookup takes one unit of `finders.allowance`, so a run can
- * never spend more than EMAIL_FINDER_MAX_LOOKUPS.
+ * 1. Published search (yc-outreach rules): the firm's own pages and Google "@domain". Uses
+ *    Bright Data credits only.
+ * 2. Prospeo, then Hunter (Hunter only if Prospeo gave nothing usable, or as a second opinion
+ *    on a catch-all domain). Each lookup takes one unit of `finders.allowance`.
+ * 3. Decide: a new address becomes a pending candidate and goes through the checkers; a finder
+ *    or published address may break a tie between safe addresses; a catch-all address is
+ *    promoted only by `confirmCatchAll` (own site, or two independent sources agree).
+ *
+ * Decisions live in agents/email-finder.agent.ts and agents/published-email.agent.ts.
  */
 import type { EmailStatus } from "@hygiene/shared";
 import {
@@ -18,6 +24,11 @@ import {
   type VerificationSummary,
 } from "../agents/email-verification.agent";
 import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
+import {
+  confirmCatchAll,
+  matchPublished,
+  type EmailEvidence,
+} from "../agents/published-email.agent";
 import type { LeadRow } from "../db/schema";
 import {
   hunterFindEmail,
@@ -25,52 +36,147 @@ import {
   type FinderLookup,
   type FinderPerson,
 } from "../services/email-finders.service";
-import type { EmailFinders, HygieneServices } from "./services";
+import { searchPublishedEmails } from "../services/published-email.service";
+import type { HygieneServices } from "./services";
 
 export async function runEmailFinders(
   s: HygieneServices,
-  finders: EmailFinders,
   lead: LeadRow,
   summary: VerificationSummary,
   deps: VerificationDeps,
 ): Promise<VerificationSummary> {
-  const li = await s.repo.latestLinkedInResult(lead.id);
-  const person: FinderPerson = {
-    firstName: lead.firstName,
-    lastName: lead.lastName,
-    domain: lead.emailDomain ?? lead.companyDomain,
-    linkedinUrl:
-      li?.status === "linkedin_live" ? (normalizeLinkedInUrl(lead.linkedinUrl)?.url ?? null) : null,
-  };
-  const lookups: FinderLookup[] = [];
+  const domain = lead.emailDomain ?? lead.companyDomain;
   const notes: string[] = [];
-  const usable = (l: FinderLookup) =>
-    l.kind === "found" && rejectFinderEmail(l.email, lead) === null;
-  const ask = async (
-    provider: "prospeo" | "hunter",
-    find: () => Promise<FinderLookup>,
-  ): Promise<void> => {
-    if (!finders.allowance.take()) {
-      notes.push(`email finder cap reached; ${provider} not asked`);
-      return;
+  const evidence: EmailEvidence[] = [];
+  const lookups: FinderLookup[] = [];
+
+  // 1. Published search.
+  if (s.published && domain) {
+    const r = await searchPublishedEmails(
+      domain,
+      { first: lead.firstName, last: lead.lastName },
+      s.published,
+      deps.ctx,
+    );
+    notes.push(...r.notes);
+    for (const own of [true, false]) {
+      const emails = r.addresses.filter((a) => a.ownSite === own).map((a) => a.email);
+      const mine = matchPublished(emails, lead.firstName, lead.lastName);
+      if (mine && rejectFinderEmail(mine, lead) === null)
+        evidence.push({
+          email: mine,
+          source: own ? "published" : "public_web",
+          url: r.addresses.find((a) => a.email === mine)?.url ?? null,
+        });
     }
-    const r = await find();
-    lookups.push(r);
-    if (r.kind === "failed") notes.push(`${provider} unavailable (${r.reason})`);
-  };
-
-  if (finders.prospeo) {
-    const cfg = finders.prospeo;
-    await ask("prospeo", () => prospeoFindEmail(person, cfg, deps.ctx));
-  }
-  const secondOpinion = summary.emailStatus === "catch_all_manual_review";
-  if (finders.hunter && (!lookups.some(usable) || secondOpinion)) {
-    const cfg = finders.hunter;
-    await ask("hunter", () => hunterFindEmail(person, cfg, deps.ctx));
+    notes.push(
+      evidence.length
+        ? `published search: ${evidence.map((e) => `${e.source} ${e.url ?? ""}`).join("; ")}`
+        : `published search: no address for this person (${String(r.pagesRead)} pages read)`,
+    );
   }
 
+  // 2. Email finders, unless the firm's own site already settled it.
+  const finders = s.finders;
+  if (finders && !evidence.some((e) => e.source === "published")) {
+    const li = await s.repo.latestLinkedInResult(lead.id);
+    const person: FinderPerson = {
+      firstName: lead.firstName,
+      lastName: lead.lastName,
+      domain,
+      linkedinUrl:
+        li?.status === "linkedin_live"
+          ? (normalizeLinkedInUrl(lead.linkedinUrl)?.url ?? null)
+          : null,
+    };
+    const usable = (l: FinderLookup) =>
+      l.kind === "found" && rejectFinderEmail(l.email, lead) === null;
+    const ask = async (provider: "prospeo" | "hunter", find: () => Promise<FinderLookup>) => {
+      if (!finders.allowance.take()) {
+        notes.push(`email finder cap reached; ${provider} not asked`);
+        return;
+      }
+      const r = await find();
+      lookups.push(r);
+      if (r.kind === "failed") notes.push(`${provider} unavailable (${r.reason})`);
+    };
+    if (finders.prospeo) {
+      const cfg = finders.prospeo;
+      await ask("prospeo", () => prospeoFindEmail(person, cfg, deps.ctx));
+    }
+    const secondOpinion = summary.emailStatus === "catch_all_manual_review";
+    if (finders.hunter && (!lookups.some(usable) || secondOpinion)) {
+      const cfg = finders.hunter;
+      await ask("hunter", () => hunterFindEmail(person, cfg, deps.ctx));
+    }
+    for (const l of lookups) {
+      if (l.kind !== "found" || rejectFinderEmail(l.email, lead) !== null) continue;
+      // Prospeo checked the address itself; a Hunter address counts only if seen on public pages.
+      if (l.provider === "prospeo" && l.verified)
+        evidence.push({ email: l.email, source: "prospeo", url: null });
+      if (l.provider === "hunter" && (l.publicSources ?? 0) > 0)
+        evidence.push({ email: l.email, source: "hunter", url: null });
+    }
+  }
+
+  // Published addresses behave like finder addresses for the tie-break and new candidates.
+  const asLookups: FinderLookup[] = [
+    ...evidence
+      .filter((e) => e.source === "published" || e.source === "public_web")
+      .map((e): FinderLookup => ({
+        kind: "found",
+        provider: e.source === "published" ? "website" : "public_web",
+        email: e.email,
+        verified: false,
+        score: null,
+        acceptAll: null,
+        fromCache: true,
+        publicSources: 1,
+      })),
+    ...lookups,
+  ];
   const candidates = await s.repo.listCandidates(lead.id);
-  const resolution = resolveWithFinders(lead, summary.emailStatus, candidates, lookups);
+
+  // 3a. Catch-all: promote only with strong evidence.
+  if (summary.emailStatus === "catch_all_manual_review") {
+    const confirmed = confirmCatchAll(evidence);
+    if (confirmed) {
+      let chosen = candidates.find((c) => c.candidateEmail === confirmed.email);
+      if (!chosen) {
+        const source = evidence.some((e) => e.email === confirmed.email && e.source === "published")
+          ? "website"
+          : "public_web";
+        await s.repo.upsertCandidates(lead.id, [
+          {
+            candidateEmail: confirmed.email,
+            pattern: null,
+            source,
+            confidenceScore: 90,
+            isRoleAddress: false,
+          },
+        ]);
+        // A catch-all domain: the checker step marks it catch_all without spending credits.
+        await verifyLeadEmails(lead, deps, { mode: "exhaustive" });
+        chosen = (await s.repo.listCandidates(lead.id)).find(
+          (c) => c.candidateEmail === confirmed.email,
+        );
+      }
+      if (chosen) {
+        await s.repo.selectCandidate(lead.id, chosen.id);
+        const emailStatus: EmailStatus = "verified";
+        return {
+          ...summary,
+          emailStatus,
+          verifiedEmail: chosen.candidateEmail,
+          selectedCandidateId: chosen.id,
+          notes: [...summary.notes, ...notes, `catch-all address confirmed: ${confirmed.reason}`],
+        };
+      }
+    }
+  }
+
+  // 3b. Tie-break, new candidates, or a suggestion only.
+  const resolution = resolveWithFinders(lead, summary.emailStatus, candidates, asLookups);
   switch (resolution.action) {
     case "tie_break": {
       const chosen = candidates.find((c) => c.candidateEmail === resolution.email);

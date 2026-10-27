@@ -289,6 +289,43 @@ describe("runLeadHygiene", () => {
     });
   });
 
+  it("confirms a catch-all address only when Prospeo and Hunter name the same one", async () => {
+    const fx = {
+      respond: vi.fn<FixtureResponder["respond"]>((provider, _endpoint, payload) => {
+        const p = payload as Record<string, string>;
+        if (provider === "brightdata")
+          return { status: 200, body: [{ id: "janedoe", name: "Jane Doe", url: p["url"] }] };
+        if (provider === "bouncer")
+          return { status: 200, body: { status: "deliverable", domain: { acceptAll: "yes" } } };
+        if (provider === "prospeo")
+          return {
+            status: 200,
+            body: {
+              error: false,
+              person: { email: { status: "VERIFIED", revealed: true, email: "jane.doe@acme.com" } },
+            },
+          };
+        if (provider === "hunter")
+          return {
+            status: 200,
+            body: { data: { email: "jane.doe@acme.com", score: 90, sources: [{ uri: "x" }] } },
+          };
+        return { status: 404, body: {} };
+      }),
+    };
+    const env = {
+      EMAIL_FINDERS_ENABLED: "true",
+      PROSPEO_API_KEY: "test-only-fake-credential-123",
+      HUNTER_API_KEY: "test-only-fake-credential-456",
+      VERIFY_MODE: "exhaustive",
+    };
+    const r = await runLeadHygiene(services(fx, null, env), "L-1", inlineSteps, { runKey: "r1" });
+    expect(r).toMatchObject({ emailStatus: "verified", verifiedEmail: "jane.doe@acme.com" });
+    expect((await repo.getLeadByLeadId("L-1"))?.notes).toContain(
+      "catch-all address confirmed: prospeo and hunter name the same address",
+    );
+  });
+
   it("verifies an owner-typed email for an email_changed lead without new guesses", async () => {
     await repo.upsertLead(normalizedLead({ lead_id: "L-9", campaign_status: "email_changed" }));
     const lead = (await repo.getLeadByLeadId("L-9"))!;

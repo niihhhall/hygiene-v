@@ -47,6 +47,7 @@ describe("prospeoFindEmail", () => {
       score: null,
       acceptAll: null,
       fromCache: false,
+      publicSources: null,
     });
     const [url, init] = f.mock.calls[0]!;
     expect(url).toBe("https://api.prospeo.io/enrich-person");

@@ -170,6 +170,11 @@ function hunterBody(payload: unknown): unknown {
 export const dryRunFixtures: FixtureResponder = {
   respond(provider, endpoint, payload): FixtureResponse {
     if (provider === "prospeo") return prospeoBody(payload);
+    if (provider === "brightdata_unlocker")
+      return {
+        status: 200,
+        body: { _fixture: true, text: "<html><body>Fixture page.</body></html>" },
+      };
     if (provider === "hunter") return { status: 200, body: hunterBody(payload) };
     if (provider === "brightdata_serp" && endpoint === "/request")
       return { status: 200, body: serpBody(field(payload, "query")) };

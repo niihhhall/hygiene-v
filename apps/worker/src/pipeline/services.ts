@@ -18,6 +18,7 @@ import {
 } from "../services/email-verifiers.service";
 import { dryRunFixtures } from "../services/fixtures";
 import type { ParallelConfig } from "../services/parallel.service";
+import type { PublishedSearchConfig } from "../services/published-email.service";
 import type { CallContext, FixtureResponder } from "../services/provider-client";
 import { VerificationChain } from "../services/verification-chain.service";
 
@@ -52,6 +53,8 @@ export interface HygieneServices {
   parallelAllowance: CallAllowance;
   /** Prospeo and Hunter, tried in that order. Null when off. */
   finders: EmailFinders | null;
+  /** Firm website and public web search for the person's address. Null when off. */
+  published: PublishedSearchConfig | null;
   review: ReviewSink | null;
   verifyMode: VerifyMode;
   linkedinTtlMs: number;
@@ -158,6 +161,17 @@ export function buildServices(
     parallel,
     parallelAllowance: new CallAllowance(env.PARALLEL_MAX_TASKS),
     finders,
+    published: env.PUBLISHED_SEARCH_ENABLED
+      ? live
+        ? env.BRIGHTDATA_API_TOKEN && env.BRIGHTDATA_UNLOCKER_ZONE
+          ? {
+              apiToken: env.BRIGHTDATA_API_TOKEN,
+              unlockerZone: env.BRIGHTDATA_UNLOCKER_ZONE,
+              serpZone: env.BRIGHTDATA_SERP_ZONE ?? null,
+            }
+          : null
+        : { apiToken: DRY, unlockerZone: "unlocker_dry_run", serpZone: "serp_dry_run" }
+      : null,
     review,
     verifyMode: options.verifyMode ?? env.VERIFY_MODE,
     linkedinTtlMs: env.LINKEDIN_RESULT_TTL_DAYS * 24 * 60 * 60 * 1000,
