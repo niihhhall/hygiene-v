@@ -27,7 +27,12 @@ export interface LinkedInClassification extends LinkedInLookup {
   reason: string | null;
 }
 
-const clip = (s: string | null | undefined, n = 500) => (s ? s.slice(0, n) : null);
+/** Half of an emoji (a lone UTF-16 surrogate) makes Postgres reject the whole JSON value. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** Cuts text to n characters without splitting an emoji, and drops broken characters. */
+export const clip = (s: string | null | undefined, n = 500): string | null =>
+  s ? s.slice(0, n).replace(LONE_SURROGATE, "") : null;
 
 export function extractProfile(r: BrightDataProfileRecord): LinkedInProfile {
   const signals: LinkedInProfile["intentSignals"] = [];
