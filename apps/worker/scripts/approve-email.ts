@@ -8,6 +8,13 @@
  * the lead's domain and starts with the masked initial. Then the lead is saved in Neon and
  * synced to Airtable. Without --yes it only prints what it would do.
  *
+ * Other modes (no checker call, no credits):
+ *   --evidence "<what agrees>"  owner approves on stored evidence (for example two finders
+ *                               naming the same address); the catch-all verdict is kept.
+ *   --reject "<why>"            drops the suggestion; the lead stays in manual review.
+ * A pipeline rerun with run-rows --all can undo an evidence approval; run-rows skips
+ * leads that already have a verified email by default.
+ *
  * Env is read from process.env, then apps/worker/.dev.vars (never printed). Prints masked
  * emails only. Never sends email.
  */
@@ -35,6 +42,10 @@ const { values: args } = parseArgs({
     row: { type: "string" },
     checker: { type: "string", default: "kickbox" },
     yes: { type: "boolean", default: false },
+    /** Owner approval on stored evidence instead of a new checker verdict (no credits). */
+    evidence: { type: "string" },
+    /** Drop the stored suggestion instead of approving it. */
+    reject: { type: "string" },
   },
 });
 
@@ -55,7 +66,12 @@ async function main() {
   if (!Number.isInteger(row) || row < 1) throw new Error("--row must be an Airtable row number");
   const checker = VerifierNameSchema.parse(args.checker);
   const env = parseEnv({ ...loadDevVars(), ...process.env, RUN_MODE: "live" });
-  const key = verifierApiKey(env, checker);
+  const evidence = args.evidence?.trim();
+  const rejectReason = args.reject?.trim();
+  if (evidence !== undefined && evidence.length < 10)
+    throw new Error("--evidence must say what the evidence is (at least 10 characters)");
+  if (evidence && rejectReason) throw new Error("use --evidence or --reject, not both");
+  const key = evidence || rejectReason ? "unused" : verifierApiKey(env, checker);
   if (!env.DATABASE_URL || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID || !key)
     throw new Error(`DATABASE_URL, the Airtable keys and the ${checker} key are required`);
   installNeonFetchRetry();
@@ -83,8 +99,86 @@ async function main() {
     .at(-1);
   const email = note ? /suggestion (\S+@\S+)/.exec(note)?.[1]?.toLowerCase() : undefined;
   if (!email) throw new Error(`row ${String(row)}: no email finder suggestion in the notes`);
+  const day = new Date().toISOString().slice(0, 10);
+  const syncToAirtable = async () => {
+    const sync = s.review
+      ? await s.review.syncLead(lead.leadId, { ...s.ctx, leadId: lead.id })
+      : null;
+    await repo.updateLead(lead.id, {
+      airtableSyncStatus: sync?.status ?? "skipped",
+      ...(sync?.status === "synced" ? { lastSyncedAt: new Date() } : {}),
+    });
+    return sync?.status ?? "skipped";
+  };
+
+  if (rejectReason) {
+    process.stdout.write(
+      `row ${String(row)} | ${lead.fullName ?? "-"} | reject ${maskEmailForLog(email)}\n`,
+    );
+    if (!args.yes) {
+      process.stdout.write("Would drop the suggestion. Add --yes to save.\n");
+      return;
+    }
+    await repo.updateLead(lead.id, {
+      notes: mergeNotes(lead.notes, [
+        `email finder suggestion ${email} rejected by owner ${day}: ${rejectReason}`,
+      ]),
+      airtableSyncStatus: "pending",
+    });
+    process.stdout.write(
+      `saved: suggestion dropped, lead stays manual_review; Airtable ${await syncToAirtable()}\n`,
+    );
+    return;
+  }
+
   const rejected = rejectFinderEmail(email, lead);
   if (rejected) throw new Error(`row ${String(row)}: suggestion cannot be used (${rejected})`);
+
+  if (evidence) {
+    process.stdout.write(
+      `row ${String(row)} | ${lead.fullName ?? "-"} | ${maskEmailForLog(email)} | owner approval on evidence\n`,
+    );
+    if (!args.yes) {
+      process.stdout.write("Would approve. Add --yes to save in Neon and sync to Airtable.\n");
+      return;
+    }
+    await repo.upsertCandidates(lead.id, [
+      {
+        candidateEmail: email,
+        pattern: null,
+        source: "hunter",
+        confidenceScore: 80,
+        isRoleAddress: false,
+      },
+    ]);
+    const chosen = (await repo.listCandidates(lead.id)).find((c) => c.candidateEmail === email);
+    if (!chosen) throw new Error("could not save the candidate");
+    // The checkers still call the domain catch-all; that verdict is kept as it is.
+    if (chosen.verificationStatus === "pending")
+      await repo.updateCandidate(chosen.id, {
+        verificationStatus: "catch_all",
+        verificationProvider: "owner_approval",
+        checkedAt: new Date(),
+      });
+    await repo.selectCandidate(lead.id, chosen.id);
+    const decision = decideNextAction({
+      campaignStatus: lead.campaignStatus,
+      linkedinStatus: lead.linkedinStatus as LinkedInStatus,
+      emailStatus: "verified",
+      candidateStatuses: [],
+    });
+    await repo.updateLead(lead.id, {
+      emailStatus: "verified",
+      verifiedEmail: email,
+      nextAction: decision.nextAction,
+      notes: mergeNotes(lead.notes, [`owner approved ${day} on evidence: ${evidence}`]),
+      airtableSyncStatus: "pending",
+    });
+    process.stdout.write(
+      `saved: verified, ${decision.nextAction}; Airtable ${await syncToAirtable()}\n`,
+    );
+    return;
+  }
 
   const outcome = await createVerifier(VERIFIER_SPECS[checker], key).verify(email, {
     ...s.ctx,
