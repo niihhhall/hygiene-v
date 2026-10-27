@@ -80,13 +80,23 @@ to date after every piece of work (see `conventions.md`).
 3. Fix PR for the live findings (MARKEYE-74), then confirm the Emailable and Kickbox response
    shapes with real emails and resolve every `TODO(confirm-schema)`.
 4. MARKEYE-75: deploy the Worker and register the Inngest app.
-5. MARKEYE-102: owner reviews the founder search test, then a wider test (leads with no or
-   hidden LinkedIn, wrong contact), then one PR (push + both bots) and wire it into the
-   pipeline. Parallel.ai stays the fallback for what Google does not find.
-6. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
-7. MARKEYE-95 then 96: Attio CRM.
-8. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
-9. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
+5. MARKEYE-102: LinkedIn method approved by the owner on 2026-10-27 for the first 40 Airtable
+   rows (owner reviews the manual_review ones by hand). Use the same method for every later
+   batch of 40: Bright Data open first (name + company, also in About), then Google and the
+   firm's team page, else manual_review.
+6. Email finding for the first 40 rows (owner plan, 2026-10-27), in this order:
+   1. Fix the "CPA as last name" bug first (MARKEYE-74), so guesses use the real name.
+   2. Guesses from the verified LinkedIn name, kept only if they start with the masked first
+      initial, tried in learned order (first, flast, last, ...), with nickname and formal name.
+   3. Check each guess through Bouncer, then Emailable, then Kickbox; stop at the first safe.
+   4. Catch-all domain or no safe guess: one Parallel.ai search for a published email (with
+      a dollar cap). Any email it finds is checked again by the checkers.
+   5. Parallel finds nothing: the lead is no_valid_email. Skip excluded leads (no credits).
+   Owner approves each live step. Outreach drafts are Phase 2, not built here.
+7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
+8. MARKEYE-95 then 96: Attio CRM.
+9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
+10. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
 
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
 
