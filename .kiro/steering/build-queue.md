@@ -111,6 +111,13 @@ to date after every piece of work (see `conventions.md`).
    Kickbox second opinion on the 11 catch-all suggestions: 2 deliverable on a domain Kickbox
    says is not catch-all; owner approved both (`pnpm hygiene:approve-email -- --row N --yes`).
    Airtable now: ready_for_phase_2 25, manual_review 12, exclude 3. Kickbox about 89 left.
+   Apollo free plan cannot reveal emails (API key and MCP connector both paid only).
+   BounceBan (`BOUNCEBAN_API_KEY`, 91 credits left) and Tomba (`TOMBA_API_KEY`,
+   `TOMBA_API_SECRET`, free plan, about 5 API calls a day) checked the 9 catch-all leads:
+   BounceBan gives 97 to every catch-all address (weak hint only); row 38 got 99 on a
+   non-catch-all domain; row 35 undeliverable; Tomba matched Hunter on row 31. Proposed:
+   promote rows 31 and 38, drop row 35's suggestion; waiting for the owner. Tomba lookups
+   for rows 32, 34, 35, 36 and 38 are left for the next day.
 7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 8. MARKEYE-95 then 96: Attio CRM.
 9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
