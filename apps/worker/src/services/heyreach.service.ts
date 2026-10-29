@@ -298,6 +298,12 @@ export async function getCampaignLeads(
   return { items, totalCount: page.data.totalCount ?? items.length };
 }
 
+/** Webhook event types the scout acts on (one webhook per type in HeyReach). */
+export const HEYREACH_EVENT_SENT = "CONNECTION_REQUEST_SENT";
+export const HEYREACH_EVENT_ACCEPTED = "CONNECTION_REQUEST_ACCEPTED";
+export const HEYREACH_TRACKED_EVENTS = [HEYREACH_EVENT_SENT, HEYREACH_EVENT_ACCEPTED] as const;
+export type HeyReachTrackedEvent = (typeof HEYREACH_TRACKED_EVENTS)[number];
+
 export type HeyReachErrorKind = "auth" | "unavailable" | "rejected";
 
 export interface HeyReachError {

@@ -10,6 +10,7 @@ import {
   ownerSwitchDecision,
   planSendTimes,
   summaryMessage,
+  trackingStoppedMessage,
   type DayStopInput,
   type OutreachLeadView,
 } from "../../src/agents/linkedin-outreach.agent";
@@ -304,8 +305,17 @@ describe("Slack messages", () => {
       acceptanceMessage(lead, false),
       summaryMessage({ sent: 1 }, true),
       summaryMessage({ sent: 1 }, false),
+      trackingStoppedMessage("trial_ended", true),
+      trackingStoppedMessage("heyreach_auth", false),
     ]) {
       expect(text).not.toMatch(/[\u2013\u2014]/);
     }
+  });
+
+  it("says why tracking stopped, with the dry-run prefix outside live", () => {
+    expect(trackingStoppedMessage("trial_ended", true)).toContain("trial has ended");
+    const auth = trackingStoppedMessage("heyreach_auth", false);
+    expect(auth.startsWith("[DRY RUN] ")).toBe(true);
+    expect(auth).toContain("API key");
   });
 });

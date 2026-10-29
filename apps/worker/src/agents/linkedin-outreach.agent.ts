@@ -266,6 +266,17 @@ const STATUS_LABELS: Record<LiRequestStatus, string> = {
   failed: "failed",
 };
 
+export type TrackingStopReason = "trial_ended" | "heyreach_auth";
+
+/** One note when sending and tracking stop for good (trial over or HeyReach key refused). */
+export function trackingStoppedMessage(reason: TrackingStopReason, live: boolean): string {
+  const why =
+    reason === "trial_ended"
+      ? "the HeyReach trial has ended"
+      : "HeyReach refused the API key (trial over or key revoked)";
+  return `${prefix(live)}LinkedIn outreach stopped: ${why}. No more requests are sent and acceptances are no longer tracked.`;
+}
+
 export function summaryMessage(
   counts: Partial<Record<LiRequestStatus, number>>,
   live: boolean,
