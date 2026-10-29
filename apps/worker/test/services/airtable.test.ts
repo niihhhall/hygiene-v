@@ -10,6 +10,7 @@ import {
   toAirtableFields,
   upsertAirtableBatch,
 } from "../../src/services/airtable.service";
+import { OUTREACH_OWNED_FIELDS } from "../../src/services/airtable-outreach.service";
 import type { CallContext } from "../../src/services/provider-client";
 import { FakeClock } from "../helpers/fake-clock";
 import { normalizedLead } from "../helpers/fixtures";
@@ -44,6 +45,15 @@ describe("Airtable sync", () => {
       last_synced_at: "2026-10-23T12:00:00.000Z",
       tier: null,
     });
+  });
+
+  it("never writes the outreach-owned fields, so the hygiene sync cannot overwrite them", async () => {
+    const owned: readonly string[] = SYSTEM_OWNED_FIELDS;
+    for (const f of OUTREACH_OWNED_FIELDS) expect(owned).not.toContain(f);
+    const repo = new MemoryRepository();
+    const { lead } = await repo.upsertLead(normalizedLead());
+    const keys = Object.keys(toAirtableFields(lead, new Date("2026-10-29T12:00:00Z")));
+    expect(keys.filter((k) => k.startsWith("li_"))).toEqual([]);
   });
 
   it("upserts on lead_id with the documented request shape", async () => {
