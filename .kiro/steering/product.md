@@ -70,6 +70,16 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
   stop a lead at any time by changing it there, even after it was queued. Airtable sync
   normally overwrites `linkedin_status` from Neon, so an owner change seen at send time is
   saved in Neon as an outreach hold; a later sync must never turn that lead back on.
+- **Requests the owner already sent by hand (2026-10-29)**: some leads already got a request
+  from the owner on LinkedIn. Never send twice. Right before each send, call HeyReach
+  "Is connection" (`MyNetwork/IsConnection`, sender + lead LinkedIn URL): connected means
+  `already_connected` (counted as accepted, no request). If HeyReach reports the person was
+  already invited, mark `sent_manually` (not an error). The owner can also set `sent_manually`
+  in Airtable after checking LinkedIn's Sent invitations page. The scout keeps checking
+  `sent_manually` leads and marks them `accepted` when they connect. No separate up-front
+  read-only sweep (owner decision).
+- Airtable `li_request_status` values: not_sent, scheduled, sent, sent_manually,
+  already_connected, accepted, skipped_owner_hold, pending_expired, failed.
 - HeyReach campaign "CFO Leads" (id in `HEYREACH_CAMPAIGN_ID`): one step, plain connection
   request, no note, auto-withdraw after 21 days, Mon to Fri 09:00 to 13:00 New York time,
   sender = owner. Status DRAFT, 0 leads (checked by API 2026-10-29).
