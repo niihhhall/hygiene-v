@@ -1,4 +1,9 @@
-import type { ListLeadsQuery, NormalizedLead } from "@hygiene/shared";
+import type {
+  ListLeadsQuery,
+  LiRequestStatus,
+  NormalizedLead,
+  OutreachMode,
+} from "@hygiene/shared";
 import {
   and,
   asc,
@@ -8,7 +13,9 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   ne,
+  or,
   sql,
   sum,
   type SQL,
@@ -26,6 +33,7 @@ import {
   type LeadPatch,
   type NewAgentRun,
   type NewProviderResponse,
+  type OutreachPatch,
   type PatternStat,
   type ProviderHealthUpdate,
   type Repository,
@@ -36,6 +44,7 @@ import {
   csvImports,
   emailCandidates,
   leads,
+  linkedinOutreach,
   linkedinResults,
   providerHealth,
   providerResponses,
@@ -458,6 +467,120 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
       .returning();
     if (!row) throw new Error("setProviderHealth returned no row");
     return row;
+  }
+
+  // ---- linkedin outreach ----
+
+  async listOutreachEligibleLeads(mode: OutreachMode, limit: number): Promise<LeadRow[]> {
+    const rows = await this.db
+      .select({ lead: leads })
+      .from(leads)
+      .leftJoin(
+        linkedinOutreach,
+        and(eq(linkedinOutreach.leadId, leads.id), eq(linkedinOutreach.mode, mode)),
+      )
+      .where(
+        and(
+          eq(leads.nextAction, "ready_for_phase_2"),
+          eq(leads.linkedinStatus, "linkedin_live"),
+          isNotNull(leads.linkedinUrl),
+          sql`btrim(${leads.linkedinUrl}) <> ''`,
+          or(
+            isNull(linkedinOutreach.id),
+            and(eq(linkedinOutreach.status, "not_sent"), eq(linkedinOutreach.hold, false)),
+          ),
+        ),
+      )
+      .orderBy(asc(leads.createdAt), asc(leads.leadId))
+      .limit(limit);
+    return rows.map((r) => r.lead);
+  }
+
+  async getOutreach(leadUuid: string, mode: OutreachMode) {
+    const [row] = await this.db
+      .select()
+      .from(linkedinOutreach)
+      .where(and(eq(linkedinOutreach.leadId, leadUuid), eq(linkedinOutreach.mode, mode)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async upsertOutreach(leadUuid: string, mode: OutreachMode, patch: OutreachPatch) {
+    const { hold, ...rest } = patch;
+    // The hold is sticky: an update can set it, never clear it.
+    const set = { ...rest, ...(hold === true ? { hold: true } : {}), updatedAt: new Date() };
+    const [row] = await this.db
+      .insert(linkedinOutreach)
+      .values({ leadId: leadUuid, mode, ...rest, hold: hold ?? false })
+      .onConflictDoUpdate({ target: [linkedinOutreach.leadId, linkedinOutreach.mode], set })
+      .returning();
+    if (!row) throw new Error(`upsertOutreach returned no row for ${leadUuid}`);
+    return row;
+  }
+
+  async transitionOutreach(
+    leadUuid: string,
+    mode: OutreachMode,
+    from: readonly LiRequestStatus[],
+    patch: OutreachPatch,
+  ) {
+    if (!from.length) return null;
+    const { hold, ...rest } = patch;
+    const [row] = await this.db
+      .update(linkedinOutreach)
+      .set({ ...rest, ...(hold === true ? { hold: true } : {}), updatedAt: new Date() })
+      .where(
+        and(
+          eq(linkedinOutreach.leadId, leadUuid),
+          eq(linkedinOutreach.mode, mode),
+          inArray(linkedinOutreach.status, [...from]),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
+  async listOutreachByStatus(
+    mode: OutreachMode,
+    statuses: readonly LiRequestStatus[],
+    limit: number,
+  ) {
+    if (!statuses.length) return [];
+    return this.db
+      .select()
+      .from(linkedinOutreach)
+      .where(and(eq(linkedinOutreach.mode, mode), inArray(linkedinOutreach.status, [...statuses])))
+      .orderBy(asc(linkedinOutreach.createdAt), asc(linkedinOutreach.id))
+      .limit(limit);
+  }
+
+  async countOutreachSentSince(mode: OutreachMode, since: Date): Promise<number> {
+    const [row] = await this.db
+      .select({ n: count() })
+      .from(linkedinOutreach)
+      .where(and(eq(linkedinOutreach.mode, mode), gte(linkedinOutreach.requestSentAt, since)));
+    return row?.n ?? 0;
+  }
+
+  async outreachStatusCounts(mode: OutreachMode) {
+    const rows = await this.db
+      .select({ status: linkedinOutreach.status, n: count() })
+      .from(linkedinOutreach)
+      .where(eq(linkedinOutreach.mode, mode))
+      .groupBy(linkedinOutreach.status);
+    return Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<
+      Record<LiRequestStatus, number>
+    >;
+  }
+
+  async findLeadByLinkedinUrl(url: string): Promise<LeadRow | null> {
+    const [row] = await this.db
+      .select()
+      .from(leads)
+      .where(eq(leads.linkedinUrl, url))
+      .orderBy(asc(leads.createdAt), asc(leads.leadId))
+      .limit(1);
+    return row ?? null;
   }
 
   // ---- csv imports ----

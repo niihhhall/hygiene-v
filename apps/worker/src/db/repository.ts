@@ -13,7 +13,9 @@ import type {
   EmailPattern,
   ImportStatus,
   ListLeadsQuery,
+  LiRequestStatus,
   NormalizedLead,
+  OutreachMode,
   ProviderHealthState,
   RunMode,
   VerificationStatus,
@@ -24,6 +26,7 @@ import type {
   EmailCandidateRow,
   LeadRow,
   LinkedInResultRow,
+  LinkedinOutreachRow,
   NewLinkedInResultRow,
   ProviderHealthRow,
   ProviderResponseRow,
@@ -108,7 +111,67 @@ export interface AirtableSyncResultRow {
   recordId: string | null;
 }
 
+/**
+ * Columns the outreach code writes (ADR 0004). `hold: false` never clears a stored hold; the
+ * hold only goes from false to true.
+ */
+export type OutreachPatch = Partial<
+  Pick<
+    LinkedinOutreachRow,
+    | "status"
+    | "hold"
+    | "holdReason"
+    | "planDay"
+    | "plannedFor"
+    | "addAttemptedAt"
+    | "requestSentAt"
+    | "acceptedAt"
+    | "alertedAt"
+    | "lastCheckedAt"
+    | "detail"
+    | "airtableSyncStatus"
+  >
+> & { status?: LiRequestStatus };
+
 export interface Repository {
+  // ---- linkedin outreach (ADR 0004) ----
+  /**
+   * Leads that may be planned for a connection request in this mode: `ready_for_phase_2`,
+   * `linkedin_live`, a non-blank LinkedIn URL, and no outreach row or a `not_sent` row
+   * without a hold. Ordered by created_at, then lead_id.
+   */
+  listOutreachEligibleLeads(mode: OutreachMode, limit: number): Promise<LeadRow[]>;
+  getOutreach(leadUuid: string, mode: OutreachMode): Promise<LinkedinOutreachRow | null>;
+  /** Creates or updates the one row for (lead, mode). The stored hold is old OR new. */
+  upsertOutreach(
+    leadUuid: string,
+    mode: OutreachMode,
+    patch: OutreachPatch,
+  ): Promise<LinkedinOutreachRow>;
+  /**
+   * Applies `patch` only when the row's status is one of `from`, in one atomic conditional
+   * update. Returns the updated row, or null when no row matched (so only one caller wins).
+   * Never lifts a hold.
+   */
+  transitionOutreach(
+    leadUuid: string,
+    mode: OutreachMode,
+    from: readonly LiRequestStatus[],
+    patch: OutreachPatch,
+  ): Promise<LinkedinOutreachRow | null>;
+  /** Rows in any of `statuses`, oldest first (created_at, then id). */
+  listOutreachByStatus(
+    mode: OutreachMode,
+    statuses: readonly LiRequestStatus[],
+    limit: number,
+  ): Promise<LinkedinOutreachRow[]>;
+  /** Rows whose request_sent_at is at or after `since`. */
+  countOutreachSentSince(mode: OutreachMode, since: Date): Promise<number>;
+  /** Row count per status for this mode; statuses with no rows are left out. */
+  outreachStatusCounts(mode: OutreachMode): Promise<Partial<Record<LiRequestStatus, number>>>;
+  /** The lead with exactly this (normalized) LinkedIn URL; the oldest when several match. */
+  findLeadByLinkedinUrl(url: string): Promise<LeadRow | null>;
+
   // ---- leads ----
   /** Insert or update CSV-derived fields by lead_id. Hygiene results are never overwritten. */
   upsertLead(lead: NormalizedLead): Promise<UpsertLeadResult>;
