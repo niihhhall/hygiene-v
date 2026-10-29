@@ -44,6 +44,10 @@ Decisions (all by the owner):
   Read Airtable for the lead right before each send. Airtable sync normally overwrites
   `linkedin_status` from Neon, so an owner change seen at send time must be saved in Neon as an
   outreach hold and never undone by a later sync.
+- **Already sent by hand**: the owner sent requests to some leads himself. Before each send,
+  HeyReach "Is connection" decides: connected = `already_connected` (no request); HeyReach
+  "already invited" = `sent_manually`. The owner can also set `sent_manually` in Airtable. The
+  scout tracks `sent_manually` leads until they accept. No up-front read-only sweep (owner).
 - **Scout**: HeyReach webhooks to the Worker plus an Inngest check twice a day; writes
   sent / accepted / pending to Airtable; posts each acceptance and a daily summary to the
   owner's Slack channel.
@@ -80,7 +84,8 @@ Linear (team MARKEYE, project P-MARKEYE-6, milestone "M9: LinkedIn outreach"):
 
 ## Next steps
 
-1. Owner adds `SLACK_WEBHOOK_URL` (or says "no Slack yet").
+1. Owner adds `SLACK_WEBHOOK_URL`. The build workflow was started 2026-10-29 without it
+   (Slack is optional in dry run; alerts fall back to logs).
 2. Agent launches one Kiro workflow that plans, builds (dry run only), reviews, opens the PR,
    runs the bot review loop, commits every step, and ends with "merge" or "not yet". Scope:
    MARKEYE-147, 148 and 149 in dry-run mode. Start by reading HeyReach's API docs for
