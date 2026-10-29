@@ -59,9 +59,11 @@ to date after every piece of work (see `conventions.md`).
   100). Repo is PRIVATE today. Checked: no `.csv`, `.env` or `.dev.vars` was ever committed.
 - Scope change: Attio CRM sync was out of scope in `docs/PHASE_1_SPEC.md` §1. The owner asked
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
-- `main` is green. `pnpm check` passes (424 tests on main, 446 on the MARKEYE-102 branch). The dry run is deterministic and needs no
+- `main` is green. `pnpm check` passes (484 tests). The dry run is deterministic and needs no
   network.
-- Merged: PR #1 to #7. PR #5: Bright Data timeout fix. PR #6: Sentry, with three privacy fixes
+- Merged: PR #1 to #8. PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
+  email finders, published-address step, run-rows, approve-email, tools:screen; 24 bot
+  findings fixed, none new on the second pass. PR #5: Bright Data timeout fix. PR #6: Sentry, with three privacy fixes
   from the bots (stays off without scrub hooks, no request data collected, DB query params
   stripped); the Sentry dashboard event is not yet confirmed by the owner. PR #7: fast import.
   Docs go straight to main; code goes through a PR.
@@ -119,12 +121,18 @@ to date after every piece of work (see `conventions.md`).
    `pnpm hygiene:approve-email -- --row N --evidence "..." --yes` (and `--reject`). Airtable
    rows 1 to 40: ready_for_phase_2 27, manual_review 10, exclude 3. Tomba lookups for rows
    32, 34, 35 and 36 are left for the next day.
-   PR opened for branch `markeye-102-linkedin-check` (LinkedIn check, founder search, email
-   finders, published-address step, approve-email, tool screening).
-7. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
-8. MARKEYE-95 then 96: Attio CRM.
-9. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
-10. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
+   Merged in PR #8 on 2026-10-27.
+7. M9: LinkedIn outreach (owner decided 2026-10-27, nothing built yet). HeyReach (14-day trial)
+   sends plain connection requests from the owner's own LinkedIn account; Temporal paces them
+   (20 per day, weekdays, time window, random gaps); a scout agent records sent / accepted /
+   pending in Airtable and posts acceptances to the owner's Slack channel. Same repo, new
+   phase. Order: setup (keys, Airtable columns, Slack webhook), dry run, 5-lead pilot, then the
+   first 40 rows. Start the HeyReach trial only on sending day 1. Linear: MARKEYE-147 (ADR 0004
+   and setup), 148 (Temporal send workflow), 149 (scout and Slack alerts), 150 (live gate).
+8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
+9. MARKEYE-95 then 96: Attio CRM.
+10. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
+11. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
 
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
 
@@ -134,6 +142,9 @@ to date after every piece of work (see `conventions.md`).
   verification_deferred leads and finish later.
 - Answers for MARKEYE-95 (Attio scope) and MARKEYE-97 (license: MIT, Apache 2.0 or AGPL).
 - markeye-bot: Client ID and Client secret, to post updates as the bot.
+- M9 LinkedIn outreach: Slack incoming webhook URL for the alert channel, Temporal Cloud
+  account (or local dev server for the pilot), and the HeyReach trial with its API key, started
+  only on sending day 1.
 - Filled and checked: API_TOKEN, DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`), BOUNCER_API_KEY,
   EMAILABLE_API_KEY, PARALLEL_API_KEY.
@@ -141,7 +152,9 @@ to date after every piece of work (see `conventions.md`).
   email checked yet), INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY (tested at deploy),
   SENTRY_DSN (event not confirmed), ATTIO_API_KEY (read-only check passed).
 - Empty on purpose: ZEROBOUNCE_API_KEY (its firewall blocked our local check with error 1020).
-  `PARALLEL_ENABLED` stays false until MARKEYE-102 is built.
+  `PARALLEL_ENABLED` stays false in .dev.vars; `run-rows --parallel` turns it on per run.
+- Filled and checked 2026-10-27: HUNTER_API_KEY, PROSPEO_API_KEY, BOUNCEBAN_API_KEY,
+  TOMBA_API_KEY, TOMBA_API_SECRET. APOLLO_API_KEY empty (free plan cannot reveal emails).
 - Bright Data free tier: 5,000 credits per month, 1 credit per profile, hard stop.
 - Parallel.ai: owner decided to use it (2026-10-26). Account balance is $80, not 80k credits (corrected 2026-10-27). Task API: base $0.01 per search, core $0.025. MARKEYE-102 will add a dollar cap per run.
 - LINEAR_API_KEY is only for the PowerShell Linear scripts. Set it in the shell.

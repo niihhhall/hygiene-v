@@ -3,6 +3,10 @@
 ## Rules that never bend
 
 - Nothing sends email: no SMTP and no send API. If anything looks like sending, stop and report it.
+- The only outreach is the LinkedIn outreach phase (M9): plain connection requests through
+  HeyReach, paced by Temporal, at most 20 per day, dry run by default, each live step approved
+  by the owner. No messages, no notes, no InMail, and never a logged-in LinkedIn session of
+  our own (no cookies, no browser automation).
 - `dry_run` is the default. Never run `live` without the owner's approval for that exact step.
 - Never commit, print or paste `data/*.csv`, `.dev.vars` or `.env`. They hold PII and secrets.
   Refer to secrets by key name only.

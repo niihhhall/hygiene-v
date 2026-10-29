@@ -48,6 +48,23 @@ no_valid_email → needs_enrichment → ready_for_phase_2 → manual_review.
 
 Sending email, sequences, copywriting, reply classification, meeting booking.
 
+## LinkedIn outreach phase (owner request, 2026-10-27; milestone M9: LinkedIn outreach)
+
+The one exception to "never contacts anyone", decided by the owner with the ban risk known.
+
+- Sends a plain LinkedIn connection request (no note, no message, no InMail) to leads that
+  are `ready_for_phase_2` with a live, verified LinkedIn profile. Owner's own LinkedIn
+  account (standard, not Premium).
+- **Temporal** schedules and paces: at most 20 requests per day, weekdays, inside a set time
+  window, with random gaps. **HeyReach** (14-day free trial, API + webhooks) does the sending.
+  Zernio and LinkedIn's official API cannot send connection requests.
+- **Scout agent**: watches HeyReach webhooks plus a twice-daily check, writes
+  sent / accepted / pending to Airtable, and posts each acceptance to the owner's Slack channel.
+- Acceptances arrive with delay (hours), and tracking stops when the HeyReach trial ends,
+  so sending starts on day 1 of the trial.
+- Dry run first, then a 5-lead live pilot, then the rest. Each live step needs the owner's OK.
+- The repo will be public: no real lead data, account ids or tokens in code or fixtures.
+
 ## Planned additions (owner request, 2026-10-26)
 
 - **Sentry** error tracking for the whole system, with PII scrubbed (MARKEYE-94).
