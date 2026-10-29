@@ -15,6 +15,7 @@
  * Confirm the shapes on the 5-lead pilot (MARKEYE-150).
  */
 import { z } from "zod";
+import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
 import { HttpError, TimeoutError } from "../lib/errors";
 import { sha256Hex } from "../lib/utils";
 import { callProvider, type CallContext } from "./provider-client";
@@ -303,6 +304,58 @@ export const HEYREACH_EVENT_SENT = "CONNECTION_REQUEST_SENT";
 export const HEYREACH_EVENT_ACCEPTED = "CONNECTION_REQUEST_ACCEPTED";
 export const HEYREACH_TRACKED_EVENTS = [HEYREACH_EVENT_SENT, HEYREACH_EVENT_ACCEPTED] as const;
 export type HeyReachTrackedEvent = (typeof HEYREACH_TRACKED_EVENTS)[number];
+
+export interface ParsedHeyReachWebhook {
+  /** Upper-case event type, e.g. CONNECTION_REQUEST_ACCEPTED; "" when missing. */
+  eventType: string;
+  /** Normalized profile URL, or null when none was found. */
+  profileUrl: string | null;
+  /** ISO time of the event, or null when missing or unreadable. */
+  occurredAt: string | null;
+}
+
+const asRecord = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+const firstString = (...values: unknown[]): string | null => {
+  for (const v of values) if (typeof v === "string" && v.trim() !== "") return v.trim();
+  return null;
+};
+
+/**
+ * Reads a HeyReach webhook body. TODO(confirm-schema): HeyReach does not document the body,
+ * so the event type, profile URL and time are looked up under several likely names and the
+ * URL is normalized. Confirm on the 5-lead pilot (MARKEYE-150). Null when the body is not a
+ * JSON object.
+ */
+export function parseHeyReachWebhook(body: unknown): ParsedHeyReachWebhook | null {
+  const b = asRecord(body);
+  if (!b) return null;
+  const lead = asRecord(b["lead"]);
+  const profile = asRecord(b["linkedInUserProfile"]);
+  const eventType = (firstString(b["eventType"], b["event_type"], b["type"]) ?? "").toUpperCase();
+  const rawUrl = firstString(
+    lead?.["profileUrl"],
+    lead?.["profile_url"],
+    lead?.["linkedin_url"],
+    profile?.["profileUrl"],
+    b["profileUrl"],
+    b["linkedin_url"],
+  );
+  const rawTime = firstString(
+    b["occurredAt"],
+    b["occurred_at"],
+    b["timestamp"],
+    b["createdAt"],
+    b["created_at"],
+  );
+  const ms = rawTime === null ? Number.NaN : Date.parse(rawTime);
+  return {
+    eventType,
+    profileUrl: normalizeLinkedInUrl(rawUrl)?.url ?? null,
+    occurredAt: Number.isFinite(ms) ? new Date(ms).toISOString() : null,
+  };
+}
 
 export type HeyReachErrorKind = "auth" | "unavailable" | "rejected";
 
