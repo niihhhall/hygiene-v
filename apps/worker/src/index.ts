@@ -13,10 +13,12 @@ import {
   createCsvImportWorkflow,
 } from "./inngest/functions/csvImportWorkflow";
 import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkflow";
+import { createLinkedinOutreachDay } from "./inngest/functions/linkedinOutreach";
 import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
 import { createLogger } from "./lib/logger";
 import { sentryOptionsFromRawEnv } from "./lib/sentry";
+import { buildOutreachServices } from "./pipeline/outreach-services";
 import { buildServices } from "./pipeline/services";
 
 function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Response> {
@@ -51,6 +53,11 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
     if (!r) throw new Error("DATABASE_URL is not configured");
     return buildServices(env, r, logger);
   };
+  const outreachServices = () => {
+    const r = getRepo();
+    if (!r) throw new Error("DATABASE_URL is not configured");
+    return buildOutreachServices(env, r, logger);
+  };
   const inngest = createInngest(env);
 
   const url = new URL(request.url);
@@ -59,6 +66,7 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
       createLeadHygieneWorkflow(inngest, env, services),
       createCsvImportWorkflow(inngest, env, services),
       createAirtableRetrySweep(inngest, env, services),
+      createLinkedinOutreachDay(inngest, env, outreachServices),
     ];
     const strings = Object.fromEntries(
       Object.entries(rawEnv).filter((e): e is [string, string] => typeof e[1] === "string"),
