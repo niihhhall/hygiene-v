@@ -13,7 +13,11 @@ import {
   createCsvImportWorkflow,
 } from "./inngest/functions/csvImportWorkflow";
 import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkflow";
-import { createLinkedinOutreachDay } from "./inngest/functions/linkedinOutreach";
+import {
+  createHeyReachWebhookHandler,
+  createLinkedinOutreachDay,
+  createLinkedinOutreachScout,
+} from "./inngest/functions/linkedinOutreach";
 import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
 import { createLogger } from "./lib/logger";
@@ -67,6 +71,8 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
       createCsvImportWorkflow(inngest, env, services),
       createAirtableRetrySweep(inngest, env, services),
       createLinkedinOutreachDay(inngest, env, outreachServices),
+      createLinkedinOutreachScout(inngest, env, outreachServices),
+      createHeyReachWebhookHandler(inngest, env, outreachServices),
     ];
     const strings = Object.fromEntries(
       Object.entries(rawEnv).filter((e): e is [string, string] => typeof e[1] === "string"),
