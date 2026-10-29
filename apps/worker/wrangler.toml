@@ -8,6 +8,8 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 RUN_MODE = "dry_run"
 LOG_LEVEL = "info"
+# LinkedIn outreach stays dry run unless changed here in a reviewed PR (ADR 0004).
+LINKEDIN_OUTREACH_MODE = "dry_run"
 
 [observability]
 enabled = true

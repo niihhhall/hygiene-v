@@ -85,7 +85,31 @@ export const VERIFY_MODES = ["exhaustive", "learned_order"] as const;
 /** Ordered failover chain (ADR 0001). */
 export const VERIFIER_NAMES = ["bouncer", "emailable", "kickbox", "zerobounce"] as const;
 
-export const PROVIDER_NAMES = ["brightdata", "parallel", ...VERIFIER_NAMES, "airtable"] as const;
+export const PROVIDER_NAMES = [
+  "brightdata",
+  "parallel",
+  ...VERIFIER_NAMES,
+  "airtable",
+  /** LinkedIn outreach (ADR 0004): HeyReach sends, Slack alerts the owner. */
+  "heyreach",
+  "slack",
+] as const;
+
+/** LinkedIn connection request status, in Neon and the Airtable `li_request_status` field (ADR 0004). */
+export const LI_REQUEST_STATUSES = [
+  "not_sent",
+  "scheduled",
+  "sent",
+  "sent_manually",
+  "already_connected",
+  "accepted",
+  "skipped_owner_hold",
+  "pending_expired",
+  "failed",
+] as const;
+
+/** LinkedIn outreach mode, separate from RUN_MODE; live only when both are live (ADR 0004). */
+export const OUTREACH_MODES = ["live", "dry_run"] as const;
 
 export const PROVIDER_HEALTH_STATES = [
   "available",

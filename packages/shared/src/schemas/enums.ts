@@ -8,9 +8,11 @@ import {
   EMAIL_STATUSES,
   HYGIENE_STATUSES,
   IMPORT_STATUSES,
+  LI_REQUEST_STATUSES,
   LINKEDIN_RESULT_STATUSES,
   LINKEDIN_STATUSES,
   NEXT_ACTIONS,
+  OUTREACH_MODES,
   PROVIDER_HEALTH_STATES,
   PROVIDER_NAMES,
   RESEARCH_STATUSES,
@@ -42,6 +44,8 @@ export const HygieneStatusSchema = z.enum(HYGIENE_STATUSES);
 export const AirtableSyncStatusSchema = z.enum(AIRTABLE_SYNC_STATUSES);
 export const ResearchStatusSchema = z.enum(RESEARCH_STATUSES);
 export const ImportStatusSchema = z.enum(IMPORT_STATUSES);
+export const LiRequestStatusSchema = z.enum(LI_REQUEST_STATUSES);
+export const OutreachModeSchema = z.enum(OUTREACH_MODES);
 
 export type RunMode = z.infer<typeof RunModeSchema>;
 export type LinkedInStatus = z.infer<typeof LinkedInStatusSchema>;
@@ -63,3 +67,5 @@ export type HygieneStatus = z.infer<typeof HygieneStatusSchema>;
 export type AirtableSyncStatus = z.infer<typeof AirtableSyncStatusSchema>;
 export type ResearchStatus = z.infer<typeof ResearchStatusSchema>;
 export type ImportStatus = z.infer<typeof ImportStatusSchema>;
+export type LiRequestStatus = z.infer<typeof LiRequestStatusSchema>;
+export type OutreachMode = z.infer<typeof OutreachModeSchema>;
