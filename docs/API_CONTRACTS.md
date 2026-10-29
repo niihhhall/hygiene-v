@@ -6,8 +6,9 @@ this document mirrors them.
 
 ## Conventions
 
-- **Auth:** `Authorization: Bearer <API_TOKEN>` on every route except `GET /api/health`
-  and the Inngest route (`/api/inngest`, verified by `INNGEST_SIGNING_KEY`).
+- **Auth:** `Authorization: Bearer <API_TOKEN>` on every route except `GET /api/health`,
+  the Inngest route (`/api/inngest`, verified by `INNGEST_SIGNING_KEY`) and the HeyReach
+  webhook (`/webhooks/heyreach`, query token `HEYREACH_WEBHOOK_SECRET`).
 - **Errors:** always
   ```json
   { "error": { "code": "VALIDATION_FAILED", "message": "…", "details": [ … ] } }
@@ -163,6 +164,40 @@ is available. Values are never secrets — only `configured: true/false`.
 
 ---
 
+## POST /webhooks/heyreach (+)
+
+HeyReach webhook receiver for LinkedIn outreach (ADR 0004, M9). Outside `/api/*`, so no
+bearer token: HeyReach documents no signing or custom header, so the secret travels in the
+URL and is compared in constant time. The token is never logged.
+
+```
+POST /webhooks/heyreach?token=<HEYREACH_WEBHOOK_SECRET>
+```
+
+Configure one HeyReach webhook per event type on the campaign: `CONNECTION_REQUEST_SENT` and
+`CONNECTION_REQUEST_ACCEPTED`. The body is not documented by HeyReach, so it is parsed
+leniently (TODO(confirm-schema), checked on the pilot):
+
+- event type from `eventType`, `event_type` or `type` (case-insensitive);
+- profile URL from `lead.profileUrl`, `lead.profile_url`, `lead.linkedin_url`,
+  `linkedInUserProfile.profileUrl`, `profileUrl` or `linkedin_url`, normalized to
+  `https://www.linkedin.com/in/<slug>`;
+- time from `occurredAt`, `occurred_at`, `timestamp`, `createdAt` or `created_at`.
+
+| Case | Response |
+|---|---|
+| `HEYREACH_WEBHOOK_SECRET` unset, token missing or wrong | `401` `UNAUTHORIZED` |
+| Body above 64 KB | `413` `PAYLOAD_TOO_LARGE` |
+| Not JSON, or not a JSON object | `422` `VALIDATION_FAILED` |
+| Another event type, or no LinkedIn profile URL | `202` `{ "ignored": true }`, no event |
+| Tracked event | `202` `{ "accepted": true }`, one `linkedin/heyreach.webhook.received` event |
+
+The event carries only `{ eventType, profileUrl, occurredAt }` (no names). A repeated
+delivery gets the same event id, so Inngest drops it; the accept step is also atomic, so a
+lead is accepted, written to Airtable and posted to Slack once.
+
+---
+
 ## Internal: Inngest events
 
 | Event | Data | Producer → Consumer |
@@ -170,8 +205,14 @@ is available. Values are never secrets — only `configured: true/false`.
 | `leads/csv.import.requested` | `{ importId: uuid, limit?: int, triggerHygiene: bool }` | API → csvImportWorkflow |
 | `leads/hygiene.requested` | `{ leadId: string, runKey: string, force?: bool }` | csvImportWorkflow / API → leadHygieneWorkflow |
 | `leads/manual-email.submitted` | `{ leadId: string, candidateId: uuid }` | API → leadHygieneWorkflow (verify-only path) |
+| `linkedin/heyreach.webhook.received` | `{ eventType: "CONNECTION_REQUEST_SENT" \| "CONNECTION_REQUEST_ACCEPTED", profileUrl: string, occurredAt: string \| null }` | `/webhooks/heyreach` → heyreach-webhook (one run per profile at a time) |
 
-Event ids: `csv-import:{importId}`, `hygiene:{leadId}:{runKey}` — Inngest dedupes identical
+The LinkedIn outreach crons need no event: `linkedin-outreach-day` (Mon to Fri at the
+window start in `LINKEDIN_SEND_TIMEZONE`) and `linkedin-outreach-scout` (daily 08:00 and
+16:00 there; the 16:00 run posts the summary).
+
+Event ids: `csv-import:{importId}`, `hygiene:{leadId}:{runKey}`,
+`heyreach:{eventType}:{sha256(profileUrl)}`. Inngest dedupes identical
 ids within 24 h, which makes double-submits harmless.
 
 ## Internal: provider adapter interfaces

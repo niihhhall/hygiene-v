@@ -158,6 +158,38 @@ One row per provider; powers failover cooldowns and `/api/health`.
 | credits_remaining | integer | Last known balance (if the provider exposes one) |
 | updated_at | timestamptz NOT NULL | |
 
+LinkedIn outreach (ADR 0004) uses the `heyreach` row (`heyreach:dry_run` outside live):
+`cooling_down` until local midnight stops sending for the day; `exhausted` (trial over or
+key refused) stops sending and tracking until a developer resets it. `last_error` starting
+with `tracking stopped, owner notified` means the one Slack note was already posted.
+
+## linkedin_outreach (+)
+
+LinkedIn connection requests (ADR 0004, M9; migration `0001_clever_tag.sql`). One row per
+lead and mode, so dry-run rows never mix with live rows. Kept apart from `leads`, so the
+hygiene sync cannot change it.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid PK | |
+| lead_id | uuid NOT NULL FK → leads.id ON DELETE CASCADE | |
+| mode | text NOT NULL | `live, dry_run` |
+| status | text NOT NULL DEFAULT `not_sent` | `not_sent, scheduled, sent, sent_manually, already_connected, accepted, skipped_owner_hold, pending_expired, failed`; mirrored to Airtable `li_request_status` |
+| hold | boolean NOT NULL DEFAULT false | Owner hold. Only goes from false to true; no code clears it |
+| hold_reason | text | Why the hold was set (the Airtable value seen) |
+| plan_day | text | Day in the send zone (`YYYY-MM-DD`) the lead was scheduled for |
+| planned_for | timestamptz | Planned send time |
+| add_attempted_at | timestamptz | Set right before the HeyReach add, so a retried add counts as `sent` |
+| request_sent_at | timestamptz | Add time, refined by the `CONNECTION_REQUEST_SENT` webhook. Counts toward the daily limit |
+| accepted_at | timestamptz | When the request was accepted |
+| alerted_at | timestamptz | When the one Slack acceptance alert was posted |
+| last_checked_at | timestamptz | Last IsConnection check by the scout |
+| detail | text | Last HeyReach message or reason, no names |
+| airtable_sync_status | text NOT NULL DEFAULT `pending` | `pending, synced, failed` for the outreach fields |
+| created_at / updated_at | timestamptz NOT NULL | `sent_manually` rows expire 21 days after `created_at` |
+
+Indexes: unique `(lead_id, mode)`, `(mode, status)`, `(mode, request_sent_at)`.
+
 ## Relationships
 
 ```
@@ -165,5 +197,6 @@ leads 1─* linkedin_results
 leads 1─* email_candidates
 leads 1─* agent_runs
 leads 1─* provider_responses
+leads 1─* linkedin_outreach (at most one per mode)
 csv_imports (standalone)   provider_health (standalone)
 ```
