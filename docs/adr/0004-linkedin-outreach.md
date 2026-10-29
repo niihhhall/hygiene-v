@@ -35,8 +35,9 @@ LinkedIn profile. This is the first time the system reaches out to a person.
   only go from false to true, so a later hygiene sync that writes `linkedin_live` back to
   Airtable never turns the lead on again.
 - **Eligibility.** `next_action = ready_for_phase_2`, `linkedin_status = linkedin_live` in
-  Neon, a LinkedIn URL, and no outreach row for the mode or a row with `status = not_sent` and
-  no hold.
+  Neon, a LinkedIn URL, already synced to Airtable (`airtable_sync_status = synced` and an
+  `airtable_record_id`), and no outreach row for the mode or a row with `status = not_sent`
+  and no hold.
 - **Pacing.** One Inngest cron each weekday at the window start in the send zone (default
   09:00 to 13:00 `America/New_York`). The run plans at most `LINKEDIN_DAILY_LIMIT` (20, cannot
   be raised) minus what was already sent or scheduled today, spreads them over the window with
@@ -61,7 +62,9 @@ LinkedIn profile. This is the first time the system reaches out to a person.
   live start with `[DRY RUN]`.
 - **Airtable fields** `li_request_status`, `li_request_sent_at` and `li_accepted_at` are written
   only by the outreach writer. They are not system-owned in the sense of ADR 0002, so the
-  hygiene sync never overwrites them.
+  hygiene sync never overwrites them. The writer updates the lead's existing record by
+  record id and never creates one: a stub record with an empty `linkedin_status` would read
+  as an owner hold at send time.
 
 ## HeyReach findings
 

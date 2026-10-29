@@ -485,6 +485,9 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
           eq(leads.linkedinStatus, "linkedin_live"),
           isNotNull(leads.linkedinUrl),
           sql`btrim(${leads.linkedinUrl}) <> ''`,
+          // Only leads already in Airtable: the owner's switch is read there before a send.
+          eq(leads.airtableSyncStatus, "synced"),
+          isNotNull(leads.airtableRecordId),
           or(
             isNull(linkedinOutreach.id),
             and(eq(linkedinOutreach.status, "not_sent"), eq(linkedinOutreach.hold, false)),

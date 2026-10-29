@@ -106,6 +106,8 @@ async function main() {
     await repo.updateLead(lead.id, {
       nextAction: "ready_for_phase_2",
       linkedinStatus: "linkedin_live",
+      airtableSyncStatus: "synced",
+      airtableRecordId: `rec_fixture_${String(i)}`,
     });
   }
 

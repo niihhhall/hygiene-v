@@ -95,11 +95,18 @@ async function setup(
 async function addLead(
   repo: MemoryRepository,
   n: number,
-  patch: { nextAction?: string; linkedinStatus?: string; linkedinUrl?: string | null } = {},
+  patch: {
+    nextAction?: string;
+    linkedinStatus?: string;
+    linkedinUrl?: string | null;
+    /** false leaves the lead unsynced to Airtable (no record id). */
+    inAirtable?: boolean;
+  } = {},
 ) {
+  const id = `T-${String(n).padStart(2, "0")}`;
   const { lead } = await repo.upsertLead(
     normalizedLead({
-      lead_id: `T-${String(n).padStart(2, "0")}`,
+      lead_id: id,
       full_name: `Test Lead ${String(n)}`,
       first_name: "Test",
       last_name: `Lead${String(n)}`,
@@ -115,6 +122,9 @@ async function addLead(
     nextAction: patch.nextAction ?? "ready_for_phase_2",
     linkedinStatus: patch.linkedinStatus ?? "linkedin_live",
     ...(patch.linkedinUrl === undefined ? {} : { linkedinUrl: patch.linkedinUrl }),
+    ...(patch.inAirtable === false
+      ? {}
+      : { airtableSyncStatus: "synced", airtableRecordId: `rec_${id}` }),
   });
 }
 
@@ -186,11 +196,15 @@ describe("runOutreachDay pacing", () => {
     await addLead(repo, 3, { nextAction: "manual_review" });
     await addLead(repo, 4, { linkedinStatus: "linkedin_unknown" });
     await addLead(repo, 5, { linkedinUrl: null });
+    await addLead(repo, 6, { inAirtable: false });
     const summary = await runOutreachDay(s, steps);
     expect(summary.planned).toBe(1);
     expect(summary.results.map((r) => r.leadId)).toEqual(["T-01"]);
     expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(1);
     expect(await statusOf(repo, "T-02")).toBeNull();
+    // A lead not yet in Airtable gets no outreach row, no Airtable write and no hold.
+    expect(await statusOf(repo, "T-06")).toBeNull();
+    expect(airtableWrites(fixtures).map((w) => w.leadId)).not.toContain("T-06");
   });
 
   it("writes scheduled then sent to Airtable and records the send time", async () => {

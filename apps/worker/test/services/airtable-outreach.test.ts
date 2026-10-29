@@ -98,12 +98,13 @@ describe("readOwnerFields", () => {
 });
 
 describe("writeOutreachFields", () => {
-  it("writes only lead_id and the three outreach fields, upserting on lead_id in tens", async () => {
+  it("updates only the three outreach fields on existing records by id, in tens", async () => {
     const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, { records: [] })));
     const { ctx, repo } = live(f);
     const insert = vi.spyOn(repo, "insertProviderResponse");
     const rows = Array.from({ length: 12 }, (_, i) => ({
       leadId: `L-${String(i)}`,
+      recordId: `rec${String(i)}`,
       status: "sent" as const,
       sentAt: new Date("2026-10-29T14:00:00Z"),
       acceptedAt: i === 0 ? new Date("2026-10-30T14:00:00Z") : null,
@@ -115,17 +116,18 @@ describe("writeOutreachFields", () => {
     const init = f.mock.calls[0]?.[1];
     expect(init?.method).toBe("PATCH");
     const body = JSON.parse(init?.body as string) as {
-      performUpsert: unknown;
+      performUpsert?: unknown;
       typecast: boolean;
-      records: { fields: Record<string, unknown> }[];
+      records: { id: string; fields: Record<string, unknown> }[];
     };
-    expect(body.performUpsert).toEqual({ fieldsToMergeOn: ["lead_id"] });
+    // No upsert: a missing record must never be created as a stub.
+    expect(body.performUpsert).toBeUndefined();
     expect(body.typecast).toBe(true);
     expect(body.records).toHaveLength(10);
     for (const r of body.records)
-      expect(Object.keys(r.fields).sort()).toEqual(["lead_id", ...OUTREACH_OWNED_FIELDS].sort());
+      expect(Object.keys(r.fields).sort()).toEqual([...OUTREACH_OWNED_FIELDS].sort());
+    expect(body.records[0]?.id).toBe("rec0");
     expect(body.records[0]?.fields).toEqual({
-      lead_id: "L-0",
       li_request_status: "sent",
       li_request_sent_at: "2026-10-29T14:00:00.000Z",
       li_accepted_at: "2026-10-30T14:00:00.000Z",
@@ -143,10 +145,23 @@ describe("writeOutreachFields", () => {
     expect(
       await writeOutreachFields(
         cfg,
-        [{ leadId: "L-1", status: "scheduled", sentAt: null, acceptedAt: null }],
+        [{ leadId: "L-1", recordId: "rec1", status: "scheduled", sentAt: null, acceptedAt: null }],
         ctx,
       ),
     ).toEqual([{ leadId: "L-1", status: "failed", error: "HTTP 422" }]);
+  });
+
+  it("skips a lead with no Airtable record id without calling Airtable", async () => {
+    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, { records: [] })));
+    const { ctx } = live(f);
+    expect(
+      await writeOutreachFields(
+        cfg,
+        [{ leadId: "L-1", recordId: null, status: "scheduled", sentAt: null, acceptedAt: null }],
+        ctx,
+      ),
+    ).toEqual([{ leadId: "L-1", status: "failed", error: "no Airtable record id" }]);
+    expect(f).not.toHaveBeenCalled();
   });
 });
 

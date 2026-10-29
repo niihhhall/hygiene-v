@@ -47,11 +47,18 @@ export const fixtureUrl = (n: number) => `https://www.linkedin.com/in/fixture-le
 export async function addLead(
   repo: MemoryRepository,
   n: number,
-  patch: { nextAction?: string; linkedinStatus?: string; linkedinUrl?: string | null } = {},
+  patch: {
+    nextAction?: string;
+    linkedinStatus?: string;
+    linkedinUrl?: string | null;
+    /** false leaves the lead unsynced to Airtable (no record id). */
+    inAirtable?: boolean;
+  } = {},
 ) {
+  const id = `T-${String(n).padStart(2, "0")}`;
   const { lead } = await repo.upsertLead(
     normalizedLead({
-      lead_id: `T-${String(n).padStart(2, "0")}`,
+      lead_id: id,
       full_name: `Test Lead ${String(n)}`,
       first_name: "Test",
       last_name: `Lead${String(n)}`,
@@ -67,6 +74,9 @@ export async function addLead(
     nextAction: patch.nextAction ?? "ready_for_phase_2",
     linkedinStatus: patch.linkedinStatus ?? "linkedin_live",
     ...(patch.linkedinUrl === undefined ? {} : { linkedinUrl: patch.linkedinUrl }),
+    ...(patch.inAirtable === false
+      ? {}
+      : { airtableSyncStatus: "synced", airtableRecordId: `rec_${id}` }),
   });
 }
 

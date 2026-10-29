@@ -3,9 +3,9 @@
  *
  * - `readOwnerFields` reads the owner's switch (`linkedin_status`) and `li_request_status` for
  *   one lead right before a send.
- * - `writeOutreachFields` upserts only `lead_id` and the three outreach-owned fields. They are
- *   not in SYSTEM_OWNED_FIELDS, so the hygiene sync never overwrites them, and this writer
- *   never touches any other field.
+ * - `writeOutreachFields` updates only the three outreach-owned fields on the lead's existing
+ *   record (by record id; it never creates one). They are not in SYSTEM_OWNED_FIELDS, so the
+ *   hygiene sync never overwrites them, and this writer never touches any other field.
  * - `listOwnerSentManually` lists leads the owner marked `sent_manually` by hand.
  *
  * Every call goes through callProvider (fixtures in dry run). Stored payloads hold lead ids
@@ -18,7 +18,7 @@ import type { OwnerFields } from "../agents/linkedin-outreach.agent";
 import { AIRTABLE_BATCH_SIZE, type AirtableConfig } from "./airtable.service";
 import { callProvider, type CallContext } from "./provider-client";
 
-/** The only fields the outreach writer sets, besides the `lead_id` merge key. */
+/** The only fields the outreach writer sets. */
 export const OUTREACH_OWNED_FIELDS = [
   "li_request_status",
   "li_request_sent_at",
@@ -86,8 +86,10 @@ export async function readOwnerFields(
 }
 
 export interface OutreachFieldsRow {
-  /** External lead id (the Airtable merge key). */
+  /** External lead id (used in results and logs). */
   leadId: string;
+  /** The lead's existing Airtable record id. A row without one is not written. */
+  recordId: string | null;
   status: LiRequestStatus;
   sentAt: Date | null;
   acceptedAt: Date | null;
@@ -106,8 +108,11 @@ function errorText(error: unknown): string {
 }
 
 /**
- * Upserts the outreach fields on `lead_id`, 10 records per request. Never throws: a failed
- * batch comes back as `failed` rows so the send result still stands.
+ * Updates the outreach fields on each lead's existing Airtable record (by record id), 10
+ * records per request. It never creates a record: a stub row with no `linkedin_status`
+ * would read as an owner hold before the send. A row without a record id comes back as
+ * `failed`. Never throws: a failed batch comes back as `failed` rows so the send result
+ * still stands.
  */
 export async function writeOutreachFields(
   cfg: AirtableConfig,
@@ -115,11 +120,16 @@ export async function writeOutreachFields(
   ctx: CallContext,
 ): Promise<OutreachWriteResult[]> {
   const out: OutreachWriteResult[] = [];
-  for (let i = 0; i < rows.length; i += AIRTABLE_BATCH_SIZE) {
-    const batch = rows.slice(i, i + AIRTABLE_BATCH_SIZE);
+  const withRecord: (OutreachFieldsRow & { recordId: string })[] = [];
+  for (const r of rows) {
+    if (r.recordId) withRecord.push({ ...r, recordId: r.recordId });
+    else out.push({ leadId: r.leadId, status: "failed", error: "no Airtable record id" });
+  }
+  for (let i = 0; i < withRecord.length; i += AIRTABLE_BATCH_SIZE) {
+    const batch = withRecord.slice(i, i + AIRTABLE_BATCH_SIZE);
     const records = batch.map((r) => ({
+      id: r.recordId,
       fields: {
-        lead_id: r.leadId,
         li_request_status: r.status,
         li_request_sent_at: r.sentAt ? r.sentAt.toISOString() : null,
         li_accepted_at: r.acceptedAt ? r.acceptedAt.toISOString() : null,
@@ -132,7 +142,7 @@ export async function writeOutreachFields(
         method: "PATCH",
         url: tableUrl(cfg),
         headers: auth(cfg),
-        body: { performUpsert: { fieldsToMergeOn: ["lead_id"] }, records, typecast: true },
+        body: { records, typecast: true },
         payload: {
           rows: batch.map((r) => ({ leadId: r.leadId, status: r.status })),
           fields: OUTREACH_OWNED_FIELDS,

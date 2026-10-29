@@ -455,6 +455,8 @@ describe.each(implementations)("%s", (_name, impl) => {
       return repo.updateLead(lead.id, {
         nextAction: "ready_for_phase_2",
         linkedinStatus: "linkedin_live",
+        airtableSyncStatus: "synced",
+        airtableRecordId: `rec_${id}`,
         ...over,
       });
     }
@@ -547,7 +549,7 @@ describe.each(implementations)("%s", (_name, impl) => {
       expect((await repo.getOutreach(lead.id, "live"))?.status).toBe("accepted");
     });
 
-    it("lists eligible leads: ready, live, with a URL, no row or not_sent without hold", async () => {
+    it("lists eligible leads: ready, live, URL, in Airtable, no row or not_sent without hold", async () => {
       const fresh = await readyLead("E-01");
       const notSent = await readyLead("E-02");
       await repo.upsertOutreach(notSent.id, "live", { status: "not_sent" });
@@ -564,6 +566,10 @@ describe.each(implementations)("%s", (_name, impl) => {
       await readyLead("E-09", { linkedinStatus: "linkedin_unknown" });
       await readyLead("E-10", { linkedinUrl: null });
       await readyLead("E-11", { linkedinUrl: "  " });
+      // Not in Airtable yet: the owner's switch cannot be read there, so not planned.
+      await readyLead("E-12", { airtableSyncStatus: "pending", airtableRecordId: null });
+      await readyLead("E-13", { airtableSyncStatus: "failed" });
+      await readyLead("E-14", { airtableRecordId: null });
       // A row in the other mode does not affect this mode.
       await repo.upsertOutreach(fresh.id, "dry_run", { status: "sent" });
 

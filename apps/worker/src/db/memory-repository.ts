@@ -459,6 +459,8 @@ export class MemoryRepository implements Repository {
         if (l.nextAction !== "ready_for_phase_2" || l.linkedinStatus !== "linkedin_live")
           return false;
         if (l.linkedinUrl === null || l.linkedinUrl.trim() === "") return false;
+        // Only leads already in Airtable: the owner's switch is read there before a send.
+        if (l.airtableSyncStatus !== "synced" || l.airtableRecordId === null) return false;
         const o = this.findOutreach(l.id, mode);
         return !o || (o.status === "not_sent" && !o.hold);
       })

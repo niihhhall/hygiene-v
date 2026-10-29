@@ -168,6 +168,7 @@ async function syncAirtable(s: OutreachServices, rows: readonly AirtableRow[]): 
     s.airtable,
     rows.map(({ lead, row }) => ({
       leadId: lead.leadId,
+      recordId: lead.airtableRecordId,
       status: row.status as LiRequestStatus,
       sentAt: row.requestSentAt,
       acceptedAt: row.acceptedAt,
