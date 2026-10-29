@@ -123,12 +123,13 @@ to date after every piece of work (see `conventions.md`).
    32, 34, 35 and 36 are left for the next day.
    Merged in PR #8 on 2026-10-27.
 7. M9: LinkedIn outreach (owner decided 2026-10-27, nothing built yet). HeyReach (14-day trial)
-   sends plain connection requests from the owner's own LinkedIn account; Temporal paces them
-   (20 per day, weekdays, time window, random gaps); a scout agent records sent / accepted /
+   sends plain connection requests from the owner's own LinkedIn account; Inngest on the
+   Cloudflare Worker paces them (20 per day, weekdays, time window, random gaps; no Temporal,
+   owner decision 2026-10-29); a scout agent records sent / accepted /
    pending in Airtable and posts acceptances to the owner's Slack channel. Same repo, new
-   phase. Order: setup (keys, Airtable columns, Slack webhook), dry run, 5-lead pilot, then the
-   first 40 rows. Start the HeyReach trial only on sending day 1. Linear: MARKEYE-147 (ADR 0004
-   and setup), 148 (Temporal send workflow), 149 (scout and Slack alerts), 150 (live gate).
+   phase. Order: deploy the Worker (MARKEYE-75), setup (keys, Airtable columns, Slack
+   webhook), dry run, 5-lead pilot, then the first 40 rows. Start the HeyReach trial only on sending day 1. Linear: MARKEYE-147 (ADR 0004
+   and setup), 148 (Inngest send workflow), 149 (scout and Slack alerts), 150 (live gate).
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 9. MARKEYE-95 then 96: Attio CRM.
 10. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
@@ -142,9 +143,10 @@ to date after every piece of work (see `conventions.md`).
   verification_deferred leads and finish later.
 - Answers for MARKEYE-95 (Attio scope) and MARKEYE-97 (license: MIT, Apache 2.0 or AGPL).
 - markeye-bot: Client ID and Client secret, to post updates as the bot.
-- M9 LinkedIn outreach: Slack incoming webhook URL for the alert channel, Temporal Cloud
-  account (or local dev server for the pilot), and the HeyReach trial with its API key, started
-  only on sending day 1.
+- M9 LinkedIn outreach: Slack incoming webhook URL for the alert channel, Cloudflare login for
+  the Worker deploy (MARKEYE-75). HEYREACH_API_KEY filled and checked 2026-10-29 (1 LinkedIn
+  account connected, daily connection limit set to 20). HeyReach trial started 2026-10-28
+  (ends about 2026-11-11).
 - Filled and checked: API_TOKEN, DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`), BOUNCER_API_KEY,
   EMAILABLE_API_KEY, PARALLEL_API_KEY.

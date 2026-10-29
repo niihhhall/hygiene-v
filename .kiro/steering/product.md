@@ -55,10 +55,13 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
 - Sends a plain LinkedIn connection request (no note, no message, no InMail) to leads that
   are `ready_for_phase_2` with a live, verified LinkedIn profile. Owner's own LinkedIn
   account (standard, not Premium).
-- **Temporal** schedules and paces: at most 20 requests per day, weekdays, inside a set time
-  window, with random gaps. **HeyReach** (14-day free trial, API + webhooks) does the sending.
+- **Inngest** on the existing **Cloudflare Worker** schedules and paces: at most 20 requests
+  per day, weekdays, inside a set time window, with random gaps. **HeyReach** (14-day free
+  trial, API + webhooks) does the sending. Runs with the owner's laptop off. Temporal was
+  considered and dropped (owner decision 2026-10-29): Inngest is already in the stack and free.
   Zernio and LinkedIn's official API cannot send connection requests.
-- **Scout agent**: watches HeyReach webhooks plus a twice-daily check, writes
+- **Scout agent**: watches HeyReach webhooks (received by the Worker) plus a twice-daily
+  Inngest check, writes
   sent / accepted / pending to Airtable, and posts each acceptance to the owner's Slack channel.
 - Acceptances arrive with delay (hours), and tracking stops when the HeyReach trial ends,
   so sending starts on day 1 of the trial.

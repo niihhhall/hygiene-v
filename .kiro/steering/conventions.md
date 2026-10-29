@@ -4,7 +4,7 @@
 
 - Nothing sends email: no SMTP and no send API. If anything looks like sending, stop and report it.
 - The only outreach is the LinkedIn outreach phase (M9): plain connection requests through
-  HeyReach, paced by Temporal, at most 20 per day, dry run by default, each live step approved
+  HeyReach, paced by Inngest on the Cloudflare Worker, at most 20 per day, dry run by default, each live step approved
   by the owner. No messages, no notes, no InMail, and never a logged-in LinkedIn session of
   our own (no cookies, no browser automation).
 - `dry_run` is the default. Never run `live` without the owner's approval for that exact step.
