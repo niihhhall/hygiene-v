@@ -65,6 +65,14 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
   sent / accepted / pending to Airtable, and posts each acceptance to the owner's Slack channel.
 - Acceptances arrive with delay (hours), and tracking stops when the HeyReach trial ends,
   so sending starts on day 1 of the trial.
+- **Owner's switch (2026-10-29): only leads whose Airtable `linkedin_status` is `linkedin_live`
+  are sent.** The status is read from Airtable right before each request, so the owner can
+  stop a lead at any time by changing it there, even after it was queued. Airtable sync
+  normally overwrites `linkedin_status` from Neon, so an owner change seen at send time is
+  saved in Neon as an outreach hold; a later sync must never turn that lead back on.
+- HeyReach campaign "CFO Leads" (id in `HEYREACH_CAMPAIGN_ID`): one step, plain connection
+  request, no note, auto-withdraw after 21 days, Mon to Fri 09:00 to 13:00 New York time,
+  sender = owner. Status DRAFT, 0 leads (checked by API 2026-10-29).
 - Dry run first, then a 5-lead live pilot, then the rest. Each live step needs the owner's OK.
 - The repo will be public: no real lead data, account ids or tokens in code or fixtures.
 

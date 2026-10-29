@@ -146,7 +146,10 @@ to date after every piece of work (see `conventions.md`).
 - M9 LinkedIn outreach: Slack incoming webhook URL for the alert channel, Cloudflare login for
   the Worker deploy (MARKEYE-75). HEYREACH_API_KEY filled and checked 2026-10-29 (1 LinkedIn
   account connected, daily connection limit set to 20). HeyReach trial started 2026-10-28
-  (ends about 2026-11-11).
+  (ends about 2026-11-11). HeyReach campaign "CFO Leads" set up as DRAFT, 0 leads, id in
+  `HEYREACH_CAMPAIGN_ID`. Send window 09:00 to 13:00 New York, Mon to Fri. Owner's switch:
+  only Airtable `linkedin_status = linkedin_live` leads are sent, read right before each
+  send. Context handover for a new session: `tasks/HANDOVER.md`.
 - Filled and checked: API_TOKEN, DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`), BOUNCER_API_KEY,
   EMAILABLE_API_KEY, PARALLEL_API_KEY.
