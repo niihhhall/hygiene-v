@@ -304,7 +304,7 @@ export function createApp(deps: ApiDeps) {
     await deps.sendEvents([
       {
         name: EVENTS.heyreachWebhook,
-        id: eventIds.heyreachWebhook(event.data.eventType, urlHash),
+        id: eventIds.heyreachWebhook(event.data.eventType, urlHash, event.data.occurredAt),
         data: { ...event.data },
       },
     ]);

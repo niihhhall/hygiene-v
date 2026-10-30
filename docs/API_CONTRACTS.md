@@ -212,7 +212,7 @@ window start in `LINKEDIN_SEND_TIMEZONE`) and `linkedin-outreach-scout` (daily 0
 16:00 there; the 16:00 run posts the summary).
 
 Event ids: `csv-import:{importId}`, `hygiene:{leadId}:{runKey}`,
-`heyreach:{eventType}:{sha256(profileUrl)}`. Inngest dedupes identical
+`heyreach:{eventType}:{sha256(profileUrl)}:{occurredAt or "no-time"}`. Inngest dedupes identical
 ids within 24 h, which makes double-submits harmless.
 
 ## Internal: provider adapter interfaces

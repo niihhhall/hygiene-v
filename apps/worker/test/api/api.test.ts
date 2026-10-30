@@ -446,7 +446,9 @@ describe("API", () => {
         profileUrl,
         occurredAt: "2026-10-29T18:00:00.000Z",
       });
-      expect(sent[0]?.id).toMatch(/^heyreach:CONNECTION_REQUEST_ACCEPTED:[0-9a-f]{64}$/);
+      expect(sent[0]?.id).toMatch(
+        /^heyreach:CONNECTION_REQUEST_ACCEPTED:[0-9a-f]{64}:2026-10-29T18:00:00\.000Z$/,
+      );
       expect(JSON.stringify(sent)).not.toContain("Test");
 
       await post(hooked, url, accepted);
@@ -465,6 +467,14 @@ describe("API", () => {
         profileUrl,
         occurredAt: null,
       });
+      expect(sent[0]?.id).toMatch(/^heyreach:CONNECTION_REQUEST_SENT:[0-9a-f]{64}:no-time$/);
+      // A later delivery with a time gets its own id, so it is not dropped as a duplicate.
+      await post(hooked, url, {
+        event_type: "connection_request_sent",
+        linkedInUserProfile: { profileUrl },
+        timestamp: "2026-10-29T15:00:00Z",
+      });
+      expect(sent[1]?.id).not.toBe(sent[0]?.id);
     });
 
     it("ignores other event types and bodies without a profile URL", async () => {

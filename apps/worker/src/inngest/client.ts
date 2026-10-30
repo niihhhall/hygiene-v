@@ -46,8 +46,13 @@ export type HeyReachWebhookEvent = z.infer<typeof HeyReachWebhookEventSchema>;
 export const eventIds = {
   csvImport: (importId: string) => `csv-import:${importId}`,
   hygiene: (leadId: string, runKey: string) => `hygiene:${leadId}:${runKey}`,
-  /** HeyReach retries a delivery up to 5 times; the same event and profile dedupe. */
-  heyreachWebhook: (eventType: string, urlHash: string) => `heyreach:${eventType}:${urlHash}`,
+  /**
+   * HeyReach retries a delivery up to 5 times with the same body, so the same event, profile
+   * and time dedupe. The time is part of the id so a delivery without one never hides a
+   * later one that has it.
+   */
+  heyreachWebhook: (eventType: string, urlHash: string, occurredAt: string | null) =>
+    `heyreach:${eventType}:${urlHash}:${occurredAt ?? "no-time"}`,
 };
 
 export function createInngest(env: AppEnv): Inngest {
