@@ -180,6 +180,9 @@ describe("runLinkedInVerifyDay", () => {
             status: 200,
             body: { id: "recT01", fields: { linkedin_status: "present_needs_existence_check" } },
           };
+        // Nobody changed the status by hand: it is our own write not done yet.
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/status-owner-check")
+          return { status: 200, body: { records: [] } };
         return fx.respond(provider, endpoint, payload);
       },
     };
@@ -208,6 +211,32 @@ describe("runLinkedInVerifyDay", () => {
     await runLinkedInVerifyDay(s, inlineSteps, opts);
     expect(synced).toContain("T-01");
     expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("synced");
+  });
+
+  it("keeps the owner's own 'check again' in Airtable and does not overwrite it", async () => {
+    const lead = await repo.getLeadByLeadId("T-01");
+    if (lead) await repo.updateLead(lead.id, { airtableRecordId: "recT01" });
+    const fx = brightData({ 1: live("Test Lead1", "Example Firm 1") });
+    const ownerAsked: FixtureResponder = {
+      respond(provider, endpoint, payload) {
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/{record}")
+          return {
+            status: 200,
+            body: { id: "recT01", fields: { linkedin_status: "present_needs_existence_check" } },
+          };
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/status-owner-check")
+          return { status: 200, body: { records: [{ id: "recT01", fields: {} }] } };
+        return fx.respond(provider, endpoint, payload);
+      },
+    };
+    const summary = await runLinkedInVerifyDay(services(ownerAsked), inlineSteps, {
+      limit: 1,
+      date: "2026-10-31",
+      notify: () => Promise.resolve(true),
+      airtable: { apiToken: "t", baseId: "appTest", table: "Leads" },
+    });
+    expect(summary.results[0]).toMatchObject({ airtable: "skipped" });
+    expect(synced).toEqual([]);
   });
 
   it("skips a lead the owner settled after the run picked it", async () => {

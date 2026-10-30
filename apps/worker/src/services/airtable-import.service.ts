@@ -165,6 +165,34 @@ export async function fetchWatchedFields(
   };
 }
 
+/**
+ * True when a person changed this row's `linkedin_status` after our last write to it (same
+ * rule as the import filter). Used to tell the owner's "check again" from our own write that
+ * has not happened yet: both show `present_needs_existence_check` in Airtable.
+ */
+export async function ownerChangedStatus(
+  cfg: AirtableConfig,
+  recordId: string,
+  ctx: CallContext,
+): Promise<boolean> {
+  const safeId = recordId.replace(/[^A-Za-z0-9]/g, "");
+  const formula = `AND(RECORD_ID() = '${safeId}', IS_AFTER(LAST_MODIFIED_TIME({linkedin_status}), DATEADD({last_synced_at}, ${String(OWN_WRITE_GRACE_SECONDS)}, 'seconds')))`;
+  const q = new URLSearchParams({ filterByFormula: formula, pageSize: "1" });
+  q.append("fields[]", "lead_id");
+  const res = await callProvider(ctx, {
+    provider: "airtable",
+    endpoint: "/v0/{base}/{table}/status-owner-check",
+    method: "GET",
+    url: `${tableUrl(cfg)}?${q.toString()}`,
+    headers: { authorization: `Bearer ${cfg.apiToken}` },
+    payload: { recordId },
+    cacheTtlMs: 0,
+  });
+  const parsed = PageSchema.safeParse(res.body);
+  if (!parsed.success) throw new Error("unreadable Airtable page (status owner check)");
+  return parsed.data.records.length > 0;
+}
+
 /** Writes our lead id into a row the owner created, so later syncs update that same row. */
 export async function setAirtableLeadId(
   cfg: AirtableConfig,

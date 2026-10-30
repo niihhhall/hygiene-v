@@ -81,6 +81,9 @@ async function applyEdit(
       ...plan.patch,
       ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
     });
+  // Cleared again after the new link is stored: a check that read the old link and stored
+  // its answer in between leaves nothing behind.
+  if (plan.patch.linkedinUrl !== undefined) await s.repo.clearLinkedInResults(lead.id);
   // Synced even without a change: refreshes last_synced_at so the row is not read again.
   return {
     recordId: row.recordId,

@@ -24,6 +24,7 @@ import type { AirtableConfig } from "../services/airtable.service";
 import {
   WATCHED_FIELDS,
   fetchWatchedFields,
+  ownerChangedStatus,
   type WatchedField,
 } from "../services/airtable-import.service";
 import type { CallContext } from "../services/provider-client";
@@ -106,6 +107,10 @@ export async function verifyOneLinkedIn(
   if (d.status === null) {
     // Unreadable for the first time: stored so tomorrow's try knows, nothing else changes.
     await storeResult(s, lead.id, c, c.status);
+    // If the owner's new link arrived while we stored this, the result is about the old
+    // profile: drop it, so it is never reused for the new link.
+    const after = await s.repo.getLeadById(lead.id);
+    if (after?.linkedinUrl !== lead.linkedinUrl) await s.repo.clearLinkedInResults(lead.id);
     return retry;
   }
   const notes = [d.note, c.reason ? `linkedin: ${c.reason}` : null].filter(
@@ -150,14 +155,19 @@ async function hasOwnerEdit(
     linkedin_url: lead.linkedinUrl,
     linkedin_status: lead.linkedinStatus,
   };
-  return WATCHED_FIELDS.some((f) => {
-    const v = now[f];
-    if (v === null || v === neon[f]) return false;
-    // Airtable still showing "unchecked" is our own write not yet done (the check moved the
-    // status on, or an earlier write failed), not the owner's edit. Any other status he set
-    // (for example to stop a lead) is his, and is never overwritten.
-    return !(f === "linkedin_status" && v === "present_needs_existence_check");
-  });
+  for (const f of WATCHED_FIELDS) {
+    // Links are compared in canonical form, as Neon stores them.
+    const v = f === "linkedin_url" ? (normalizeLinkedInUrl(now[f])?.url ?? now[f]) : now[f];
+    if (v === null || v === neon[f]) continue;
+    if (f === "linkedin_status" && v === "present_needs_existence_check") {
+      // "Unchecked" in Airtable is either our own write not done yet, or the owner asking
+      // for a new check. Airtable's edit time tells them apart.
+      if (await ownerChangedStatus(cfg, lead.airtableRecordId, s.ctx)) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 async function storeResult(
