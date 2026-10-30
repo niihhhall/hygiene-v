@@ -137,6 +137,9 @@ async function ownerMarkedRecords(
   });
   const parsed = RecordsSchema.safeParse(res.body);
   if (!parsed.success) throw new ResponseShapeError("airtable", "unreadable owner-guard answer");
+  // A matched record without an id cannot be excluded from the write, so fail closed.
+  if (parsed.data.records.some((r) => !r.id))
+    throw new ResponseShapeError("airtable", "owner-guard record without an id");
   const marked = new Set<string>();
   for (const r of parsed.data.records)
     if (r.id && text.parse(r.fields["li_request_status"]) === "sent_manually") marked.add(r.id);

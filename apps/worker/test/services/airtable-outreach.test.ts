@@ -195,6 +195,7 @@ describe("writeOutreachFields", () => {
       json(503, { error: "down" }),
       json(200, { records: "nope" }),
       json(200, {}),
+      json(200, { records: [{ fields: { li_request_status: "sent_manually" } }] }),
     ]) {
       const f = vi.fn<typeof fetch>(() => Promise.resolve(answer.clone()));
       const { ctx } = live(f);
