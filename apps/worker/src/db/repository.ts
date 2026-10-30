@@ -22,6 +22,7 @@ import type {
 } from "@hygiene/shared";
 import type {
   AgentRunRow,
+  AirtableChangeRow,
   CsvImportRow,
   EmailCandidateRow,
   LeadRow,
@@ -48,8 +49,25 @@ export type LeadPatch = Partial<
     | "airtableRecordId"
     | "airtableSyncStatus"
     | "lastSyncedAt"
+    // Owner edits taken from Airtable (MARKEYE-153).
+    | "fullName"
+    | "firstName"
+    | "lastName"
+    | "jobTitle"
+    | "companyName"
+    | "companyDomain"
   >
 >;
+
+/** One entry of the Airtable change log (MARKEYE-153). */
+export interface NewAirtableChange {
+  leadId: string | null;
+  airtableRecordId: string;
+  action: "updated" | "created" | "duplicate" | "needs_details" | "invalid";
+  field: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+}
 
 export type CandidatePatch = Partial<
   Pick<
@@ -217,6 +235,19 @@ export interface Repository {
    * have a link, oldest first (created_at, then lead_id), like the outreach queue (MARKEYE-152).
    */
   listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]>;
+  /**
+   * A lead that is the same person as a new Airtable row (MARKEYE-153): same LinkedIn link,
+   * or same full name and company (case and spacing ignored). Null when none.
+   */
+  findDuplicateLead(probe: {
+    linkedinUrl: string | null;
+    fullName: string | null;
+    companyName: string | null;
+  }): Promise<LeadRow | null>;
+  /** Appends to the Airtable change log (MARKEYE-153). */
+  insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void>;
+  /** Newest first. */
+  listAirtableChanges(limit: number): Promise<AirtableChangeRow[]>;
 
   // ---- email candidates ----
   /** Adds new candidates; existing (lead, email) pairs keep their verification state. */

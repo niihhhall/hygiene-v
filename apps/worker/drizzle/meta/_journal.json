@@ -22,6 +22,13 @@
       "when": 1793335968843,
       "tag": "0002_confused_frightful_four",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793362241422,
+      "tag": "0003_serious_eternals",
+      "breakpoints": true
     }
   ]
 }

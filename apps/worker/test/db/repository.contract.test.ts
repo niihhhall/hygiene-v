@@ -84,6 +84,83 @@ describe.each(implementations)("%s", (_name, impl) => {
     repo = await impl.fresh();
   });
 
+  describe("daily LinkedIn check and Airtable import (MARKEYE-152, 153)", () => {
+    it("lists unchecked leads with a link, oldest first", async () => {
+      await repo.upsertLead(normalizedLead({ lead_id: "C-2", linkedin_url: null }));
+      await repo.upsertLead(
+        normalizedLead({ lead_id: "C-1", linkedin_url: "https://www.linkedin.com/in/c-one" }),
+      );
+      const live = await repo.upsertLead(
+        normalizedLead({ lead_id: "C-3", linkedin_url: "https://www.linkedin.com/in/c-three" }),
+      );
+      await repo.updateLead(live.lead.id, { linkedinStatus: "linkedin_live" });
+      const out = await repo.listLeadsForLinkedInCheck(10);
+      expect(out.map((l) => l.leadId)).toEqual(["C-1"]);
+    });
+
+    it("finds a duplicate by LinkedIn link or by name and company, ignoring case and spaces", async () => {
+      const { lead } = await repo.upsertLead(
+        normalizedLead({
+          lead_id: "D-1",
+          full_name: "Jane  Doe",
+          company_name: "Acme Ledger",
+          linkedin_url: "https://www.linkedin.com/in/jane-doe-fixture",
+        }),
+      );
+      const byUrl = await repo.findDuplicateLead({
+        linkedinUrl: "https://www.linkedin.com/in/jane-doe-fixture",
+        fullName: null,
+        companyName: null,
+      });
+      expect(byUrl?.id).toBe(lead.id);
+      const byName = await repo.findDuplicateLead({
+        linkedinUrl: null,
+        fullName: "jane doe",
+        companyName: " ACME ledger ",
+      });
+      expect(byName?.id).toBe(lead.id);
+      expect(
+        await repo.findDuplicateLead({
+          linkedinUrl: null,
+          fullName: "Jane Doe",
+          companyName: null,
+        }),
+      ).toBeNull();
+    });
+
+    it("appends to the Airtable change log and lists it newest first", async () => {
+      const { lead } = await repo.upsertLead(normalizedLead({ lead_id: "G-1" }));
+      await repo.insertAirtableChanges([
+        {
+          leadId: lead.id,
+          airtableRecordId: "recA",
+          action: "updated",
+          field: "full_name",
+          oldValue: "a",
+          newValue: "b",
+        },
+      ]);
+      await repo.insertAirtableChanges([
+        {
+          leadId: null,
+          airtableRecordId: "recB",
+          action: "needs_details",
+          field: null,
+          oldValue: null,
+          newValue: "full_name",
+        },
+      ]);
+      const log = await repo.listAirtableChanges(10);
+      expect(log.map((c) => c.airtableRecordId).sort()).toEqual(["recA", "recB"]);
+      expect(log.find((c) => c.airtableRecordId === "recA")).toMatchObject({
+        leadId: lead.id,
+        field: "full_name",
+        oldValue: "a",
+        newValue: "b",
+      });
+    });
+  });
+
   describe("leads", () => {
     it("inserts on first upsert and updates on the second", async () => {
       const first = await repo.upsertLead(normalizedLead());

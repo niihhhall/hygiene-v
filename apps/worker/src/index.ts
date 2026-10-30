@@ -9,9 +9,11 @@ import { createRepository, pingDatabase } from "./db/client";
 import type { Repository } from "./db/repository";
 import { createInngest } from "./inngest/client";
 import {
+  createAirtableImport,
   createAirtableRetrySweep,
   createCsvImportWorkflow,
 } from "./inngest/functions/csvImportWorkflow";
+import { postSlack } from "./services/slack.service";
 import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkflow";
 import {
   createAlertTestJob,
@@ -82,6 +84,11 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
         hygiene: services(),
         outreach: outreachServices(),
       })),
+      createAirtableImport(inngest, env, services, async (text) => {
+        const o = outreachServices();
+        return (await postSlack(o.slack, text, o.ctx, { kind: "airtable_import", leadId: null }))
+          .delivered;
+      }),
     ];
     const strings = Object.fromEntries(
       Object.entries(rawEnv).filter((e): e is [string, string] => typeof e[1] === "string"),

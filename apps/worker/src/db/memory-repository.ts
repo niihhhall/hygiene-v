@@ -19,6 +19,7 @@ import {
   type NewProviderResponse,
   type OutreachListFilter,
   type OutreachPatch,
+  type NewAirtableChange,
   type PatternStat,
   type ProviderHealthUpdate,
   type Repository,
@@ -26,6 +27,7 @@ import {
 } from "./repository";
 import type {
   AgentRunRow,
+  AirtableChangeRow,
   CsvImportRow,
   EmailCandidateRow,
   LeadRow,
@@ -174,6 +176,44 @@ export class MemoryRepository implements Repository {
       rows: matches.slice(start, start + query.page_size).map((r) => ({ ...r })),
       total: matches.length,
     });
+  }
+
+  findDuplicateLead(probe: {
+    linkedinUrl: string | null;
+    fullName: string | null;
+    companyName: string | null;
+  }): Promise<LeadRow | null> {
+    const clean = (s: string | null) => s?.trim().replace(/\s+/g, " ").toLowerCase() ?? "";
+    const name = clean(probe.fullName);
+    const company = clean(probe.companyName);
+    const hit = [...this.leads.values()]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .find(
+        (l) =>
+          (probe.linkedinUrl !== null && l.linkedinUrl === probe.linkedinUrl) ||
+          (name !== "" &&
+            company !== "" &&
+            clean(l.fullName) === name &&
+            clean(l.companyName) === company),
+      );
+    return Promise.resolve(hit ? { ...hit } : null);
+  }
+
+  private readonly airtableLog: AirtableChangeRow[] = [];
+
+  insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void> {
+    for (const r of rows)
+      this.airtableLog.push({ ...r, id: crypto.randomUUID(), appliedAt: this.now() });
+    return Promise.resolve();
+  }
+
+  listAirtableChanges(limit: number): Promise<AirtableChangeRow[]> {
+    return Promise.resolve(
+      [...this.airtableLog]
+        .reverse()
+        .slice(0, limit)
+        .map((r) => ({ ...r })),
+    );
   }
 
   listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {

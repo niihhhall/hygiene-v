@@ -1,0 +1,136 @@
+/**
+ * Airtable to Neon (MARKEYE-153): reads the rows the owner changed in Airtable.
+ *
+ * Our own sync writes `last_synced_at` in the same request as the system fields, so a watched
+ * field modified more than a minute after `last_synced_at` was changed by a person. Rows the
+ * owner created have no `last_synced_at`. Airtable computes this in the filter
+ * (LAST_MODIFIED_TIME), so the base needs no extra column.
+ */
+import { z } from "zod";
+import type { AirtableConfig } from "./airtable.service";
+import { callProvider, type CallContext } from "./provider-client";
+
+/** Lead fields an owner edit in Airtable is copied from. Email and score fields are not. */
+export const WATCHED_FIELDS = [
+  "full_name",
+  "job_title",
+  "company_name",
+  "company_domain",
+  "linkedin_url",
+  "linkedin_status",
+] as const;
+export type WatchedField = (typeof WATCHED_FIELDS)[number];
+
+/** Seconds after our own write that still count as our write, not an owner edit. */
+export const OWN_WRITE_GRACE_SECONDS = 60;
+const PAGE_SIZE = 100;
+const MAX_PAGES = 20;
+
+export function ownerChangedFormula(): string {
+  const watched = WATCHED_FIELDS.map((f) => `{${f}}`).join(",");
+  return `OR({last_synced_at} = BLANK(), IS_AFTER(LAST_MODIFIED_TIME(${watched}), DATEADD({last_synced_at}, ${String(OWN_WRITE_GRACE_SECONDS)}, 'seconds')))`;
+}
+
+const text = z
+  .union([z.string(), z.number(), z.null()])
+  .optional()
+  .transform((v) => (v === undefined || v === null ? null : String(v).trim() || null));
+
+// TODO(confirm-schema): Airtable list records; fields only contain non-empty cells.
+const PageSchema = z
+  .object({
+    records: z.array(
+      z
+        .object({
+          id: z.string(),
+          fields: z
+            .object({
+              lead_id: text,
+              full_name: text,
+              job_title: text,
+              company_name: text,
+              company_domain: text,
+              linkedin_url: text,
+              linkedin_status: text,
+            })
+            .loose(),
+        })
+        .loose(),
+    ),
+    offset: z.string().optional(),
+  })
+  .loose();
+
+export interface OwnerChangedRow {
+  recordId: string;
+  leadId: string | null;
+  fields: Record<WatchedField, string | null>;
+}
+
+const tableUrl = (cfg: AirtableConfig) =>
+  `https://api.airtable.com/v0/${encodeURIComponent(cfg.baseId)}/${encodeURIComponent(cfg.table)}`;
+
+/** Rows with an owner edit to a watched field since our last sync, plus rows we never wrote. */
+export async function fetchOwnerChangedRows(
+  cfg: AirtableConfig,
+  ctx: CallContext,
+): Promise<OwnerChangedRow[]> {
+  const out: OwnerChangedRow[] = [];
+  let offset: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const q = new URLSearchParams({
+      filterByFormula: ownerChangedFormula(),
+      pageSize: String(PAGE_SIZE),
+    });
+    for (const f of ["lead_id", ...WATCHED_FIELDS]) q.append("fields[]", f);
+    if (offset) q.set("offset", offset);
+    const res = await callProvider(ctx, {
+      provider: "airtable",
+      endpoint: "/v0/{base}/{table}/owner-changes",
+      method: "GET",
+      url: `${tableUrl(cfg)}?${q.toString()}`,
+      headers: { authorization: `Bearer ${cfg.apiToken}` },
+      payload: { page, offset: offset ?? null },
+      cacheTtlMs: 0,
+    });
+    const parsed = PageSchema.safeParse(res.body);
+    if (!parsed.success) throw new Error("unreadable Airtable page (owner changes)");
+    for (const r of parsed.data.records) {
+      const f = r.fields;
+      out.push({
+        recordId: r.id,
+        leadId: f.lead_id,
+        fields: {
+          full_name: f.full_name,
+          job_title: f.job_title,
+          company_name: f.company_name,
+          company_domain: f.company_domain,
+          linkedin_url: f.linkedin_url,
+          linkedin_status: f.linkedin_status,
+        },
+      });
+    }
+    offset = parsed.data.offset;
+    if (!offset) break;
+  }
+  return out;
+}
+
+/** Writes our lead id into a row the owner created, so later syncs update that same row. */
+export async function setAirtableLeadId(
+  cfg: AirtableConfig,
+  recordId: string,
+  leadId: string,
+  ctx: CallContext,
+): Promise<void> {
+  await callProvider(ctx, {
+    provider: "airtable",
+    endpoint: "/v0/{base}/{table}/set-lead-id",
+    method: "PATCH",
+    url: tableUrl(cfg),
+    headers: { authorization: `Bearer ${cfg.apiToken}` },
+    body: { records: [{ id: recordId, fields: { lead_id: leadId } }] },
+    payload: { recordId, leadId },
+    cacheTtlMs: 0,
+  });
+}

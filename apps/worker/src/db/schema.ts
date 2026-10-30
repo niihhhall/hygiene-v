@@ -262,3 +262,29 @@ export type NewCsvImportRow = typeof csvImports.$inferInsert;
 export type ProviderHealthRow = typeof providerHealth.$inferSelect;
 export type LinkedinOutreachRow = typeof linkedinOutreach.$inferSelect;
 export type NewLinkedinOutreachRow = typeof linkedinOutreach.$inferInsert;
+
+/**
+ * Every change taken from Airtable into Neon (MARKEYE-153): owner edits to watched lead
+ * fields and rows the owner created in Airtable. Append-only audit log.
+ */
+export const airtableChanges = pgTable(
+  "airtable_changes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "cascade" }),
+    airtableRecordId: text("airtable_record_id").notNull(),
+    /** updated | created | duplicate | needs_details | invalid */
+    action: text("action").notNull(),
+    field: text("field"),
+    oldValue: text("old_value"),
+    newValue: text("new_value"),
+    appliedAt: timestamp("applied_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("airtable_changes_lead_idx").on(t.leadId),
+    index("airtable_changes_applied_idx").on(t.appliedAt),
+  ],
+);
+
+export type AirtableChangeRow = typeof airtableChanges.$inferSelect;
+export type NewAirtableChangeRow = typeof airtableChanges.$inferInsert;

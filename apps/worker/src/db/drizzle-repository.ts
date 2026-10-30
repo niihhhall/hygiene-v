@@ -35,6 +35,7 @@ import {
   type NewProviderResponse,
   type OutreachListFilter,
   type OutreachPatch,
+  type NewAirtableChange,
   type PatternStat,
   type ProviderHealthUpdate,
   type Repository,
@@ -42,6 +43,8 @@ import {
 } from "./repository";
 import {
   agentRuns,
+  airtableChanges,
+  type AirtableChangeRow,
   csvImports,
   emailCandidates,
   leads,
@@ -215,6 +218,46 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
       this.db.select({ total: count() }).from(leads).where(where),
     ]);
     return { rows, total: totals[0]?.total ?? 0 };
+  }
+
+  async findDuplicateLead(probe: {
+    linkedinUrl: string | null;
+    fullName: string | null;
+    companyName: string | null;
+  }): Promise<LeadRow | null> {
+    const clean = (s: string | null) => s?.trim().replace(/\s+/g, " ").toLowerCase() ?? "";
+    const byUrl = probe.linkedinUrl ? eq(leads.linkedinUrl, probe.linkedinUrl) : undefined;
+    const name = clean(probe.fullName);
+    const company = clean(probe.companyName);
+    const byName =
+      name && company
+        ? and(
+            sql`lower(regexp_replace(btrim(${leads.fullName}), '\\s+', ' ', 'g')) = ${name}`,
+            sql`lower(regexp_replace(btrim(${leads.companyName}), '\\s+', ' ', 'g')) = ${company}`,
+          )
+        : undefined;
+    const where = byUrl && byName ? or(byUrl, byName) : (byUrl ?? byName);
+    if (!where) return null;
+    const [row] = await this.db
+      .select()
+      .from(leads)
+      .where(where)
+      .orderBy(asc(leads.createdAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void> {
+    if (!rows.length) return;
+    await this.db.insert(airtableChanges).values([...rows]);
+  }
+
+  async listAirtableChanges(limit: number): Promise<AirtableChangeRow[]> {
+    return this.db
+      .select()
+      .from(airtableChanges)
+      .orderBy(desc(airtableChanges.appliedAt), desc(airtableChanges.id))
+      .limit(limit);
   }
 
   async listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
