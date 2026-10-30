@@ -206,7 +206,12 @@ async function syncOne(
   const lead = await s.repo.getLeadByLeadId(leadId);
   if (!review || !lead) return "skipped";
   try {
-    if (cfg && (await hasOwnerEdit(s, cfg, lead))) return "skipped";
+    if (cfg && (await hasOwnerEdit(s, cfg, lead))) {
+      // Out of every sweep's retry set, so no batch write can overwrite his edit before the
+      // import (every 30 minutes) has copied it.
+      await s.repo.updateLead(lead.id, { airtableSyncStatus: "owner_edit" });
+      return "skipped";
+    }
     const r = await review.syncLead(leadId, { ...s.ctx, leadId: lead.id });
     await s.repo.updateLead(lead.id, {
       airtableSyncStatus: r.status,

@@ -165,7 +165,7 @@ describe("runLinkedInVerifyDay", () => {
     });
     expect(summary.results[0]).toMatchObject({ outcome: "live", airtable: "skipped" });
     expect(synced).toEqual([]);
-    expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("pending");
+    expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("owner_edit");
   });
 
   it("retries a failed Airtable write on the next run even though Airtable still says unchecked", async () => {
