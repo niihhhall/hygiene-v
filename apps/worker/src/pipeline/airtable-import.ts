@@ -78,6 +78,8 @@ async function applyEdit(
       ...plan.patch,
       ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
     });
+  // A new link: answers about the old profile must never be reused for it.
+  if (plan.patch.linkedinUrl !== undefined) await s.repo.clearLinkedInResults(lead.id);
   // Synced even without a change: refreshes last_synced_at so the row is not read again.
   return {
     recordId: row.recordId,
@@ -110,6 +112,18 @@ async function applyNewRow(
   // Counted as created: the first attempt never reached Slack.
   const own = await s.repo.getLeadByLeadId(airtableLeadId(row.recordId));
   if (own) {
+    // The first attempt may have stopped before its log line.
+    if (!(await s.repo.hasAirtableChange(row.recordId, "created")))
+      await s.repo.insertAirtableChanges([
+        {
+          leadId: own.id,
+          airtableRecordId: row.recordId,
+          action: "created",
+          field: null,
+          oldValue: null,
+          newValue: "finished on a later run",
+        },
+      ]);
     await applyEdit(s, own, row);
     await finishCreated(s, cfg, own, row);
     return { recordId: row.recordId, syncLeadId: own.leadId, kind: "created" };

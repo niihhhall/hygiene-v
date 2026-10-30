@@ -24,7 +24,8 @@ export type WatchedField = (typeof WATCHED_FIELDS)[number];
 /** Seconds after our own write that still count as our write, not an owner edit. */
 export const OWN_WRITE_GRACE_SECONDS = 60;
 const PAGE_SIZE = 100;
-const MAX_PAGES = 20;
+/** Safety stop only (20,000 rows): every page Airtable offers is read. */
+const MAX_PAGES = 200;
 
 export function ownerChangedFormula(): string {
   const watched = WATCHED_FIELDS.map((f) => `{${f}}`).join(",");

@@ -279,12 +279,16 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
 
   async updateLeadIfUnchanged(
     id: string,
-    expected: Pick<LeadRow, "linkedinUrl" | "fullName" | "companyName" | "linkedinStatus">,
+    expected: Pick<
+      LeadRow,
+      "linkedinUrl" | "fullName" | "companyName" | "companyDomain" | "linkedinStatus"
+    >,
     patch: LeadPatch,
   ): Promise<LeadRow | null> {
     const url = expected.linkedinUrl;
     const name = expected.fullName;
     const company = expected.companyName;
+    const domain = expected.companyDomain;
     const [row] = await this.db
       .update(leads)
       .set({ ...patch, updatedAt: new Date() })
@@ -294,6 +298,7 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
           url === null ? isNull(leads.linkedinUrl) : eq(leads.linkedinUrl, url),
           name === null ? isNull(leads.fullName) : eq(leads.fullName, name),
           company === null ? isNull(leads.companyName) : eq(leads.companyName, company),
+          domain === null ? isNull(leads.companyDomain) : eq(leads.companyDomain, domain),
           eq(leads.linkedinStatus, expected.linkedinStatus),
         ),
       )
@@ -420,6 +425,10 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     const [out] = await this.db.insert(linkedinResults).values(row).returning();
     if (!out) throw new Error("insertLinkedInResult returned no row");
     return out;
+  }
+
+  async clearLinkedInResults(leadId: string): Promise<void> {
+    await this.db.delete(linkedinResults).where(eq(linkedinResults.leadId, leadId));
   }
 
   async latestLinkedInResult(leadId: string) {

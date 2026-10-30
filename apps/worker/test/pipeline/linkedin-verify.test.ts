@@ -143,6 +143,31 @@ describe("runLinkedInVerifyDay", () => {
     expect(await status("T-01")).toBe("present_needs_existence_check");
   });
 
+  it("never overwrites a row the owner just edited in Airtable; the lead waits, unsent", async () => {
+    const lead = await repo.getLeadByLeadId("T-01");
+    if (lead) await repo.updateLead(lead.id, { airtableRecordId: "recT01" });
+    const fx = brightData({ 1: live("Test Lead1", "Example Firm 1") });
+    const withEdit: FixtureResponder = {
+      respond(provider, endpoint, payload) {
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/{record}")
+          return {
+            status: 200,
+            body: { id: "recT01", fields: { company_name: "Fixed Firm Name" } },
+          };
+        return fx.respond(provider, endpoint, payload);
+      },
+    };
+    const summary = await runLinkedInVerifyDay(services(withEdit), inlineSteps, {
+      limit: 1,
+      date: "2026-10-31",
+      notify: () => Promise.resolve(true),
+      airtable: { apiToken: "t", baseId: "appTest", table: "Leads" },
+    });
+    expect(summary.results[0]).toMatchObject({ outcome: "live", airtable: "skipped" });
+    expect(synced).toEqual([]);
+    expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("pending");
+  });
+
   it("stores a profile of another person as unknown, never as live", async () => {
     await run(brightData({ 1: live("Someone Else", "Unrelated Bakery") }), 1);
     const lead = await repo.getLeadByLeadId("T-01");

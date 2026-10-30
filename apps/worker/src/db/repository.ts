@@ -237,12 +237,15 @@ export interface Repository {
    */
   listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]>;
   /**
-   * Updates the lead only while its LinkedIn link, name, company and LinkedIn status are still
+   * Updates the lead only while its LinkedIn link, name, company, domain and LinkedIn status are still
    * the given values (one conditional write). Null when someone changed them meanwhile.
    */
   updateLeadIfUnchanged(
     id: string,
-    expected: Pick<LeadRow, "linkedinUrl" | "fullName" | "companyName" | "linkedinStatus">,
+    expected: Pick<
+      LeadRow,
+      "linkedinUrl" | "fullName" | "companyName" | "companyDomain" | "linkedinStatus"
+    >,
     patch: LeadPatch,
   ): Promise<LeadRow | null>;
   /**
@@ -279,6 +282,11 @@ export interface Repository {
   // ---- linkedin ----
   insertLinkedInResult(row: Omit<NewLinkedInResultRow, "id">): Promise<LinkedInResultRow>;
   latestLinkedInResult(leadId: string): Promise<LinkedInResultRow | null>;
+  /**
+   * Forgets the stored LinkedIn results of a lead (MARKEYE-153): after the owner gives a new
+   * link, an answer about the old profile must never be reused for it.
+   */
+  clearLinkedInResults(leadId: string): Promise<void>;
 
   // ---- audit ----
   startAgentRun(run: NewAgentRun): Promise<AgentRunRow>;

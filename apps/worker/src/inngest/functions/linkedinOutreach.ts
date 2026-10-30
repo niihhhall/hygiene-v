@@ -113,6 +113,14 @@ export function createLinkedinVerifyDay(
         limit: env.LINKEDIN_VERIFY_DAILY,
         date,
         notify,
+        airtable:
+          env.airtableEnabled && env.AIRTABLE_API_TOKEN && env.AIRTABLE_BASE_ID
+            ? {
+                apiToken: env.AIRTABLE_API_TOKEN,
+                baseId: env.AIRTABLE_BASE_ID,
+                table: env.AIRTABLE_TABLE_NAME,
+              }
+            : null,
       });
     },
   );

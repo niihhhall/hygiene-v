@@ -231,6 +231,26 @@ describe("runAirtableImport", () => {
     expect(slack).toEqual(["[DRY RUN] From Airtable: 1 leads updated."]);
   });
 
+  it("forgets old LinkedIn answers when the owner gives a new link", async () => {
+    const lead = await repo.getLeadByLeadId("L-1");
+    await repo.insertLinkedInResult({
+      leadId: lead?.id ?? "",
+      provider: "brightdata",
+      status: "linkedin_live",
+      profileFullName: null,
+      profileTitle: null,
+      profileCompany: null,
+      profileLocation: null,
+      publicIdentifier: null,
+      intentSignals: null,
+      providerRequestId: null,
+      rawResponse: null,
+      checkedAt: new Date(clock.now()),
+    });
+    await run([{ id: "rec1", fields: { lead_id: "L-1", linkedin_url: URL1 } }]);
+    expect(await repo.latestLinkedInResult(lead?.id ?? "")).toBeNull();
+  });
+
   it("does nothing and posts nothing when no row changed", async () => {
     const summary = await run([]);
     expect(summary.rows).toBe(0);

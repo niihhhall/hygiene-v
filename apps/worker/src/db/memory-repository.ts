@@ -227,7 +227,10 @@ export class MemoryRepository implements Repository {
 
   async updateLeadIfUnchanged(
     id: string,
-    expected: Pick<LeadRow, "linkedinUrl" | "fullName" | "companyName" | "linkedinStatus">,
+    expected: Pick<
+      LeadRow,
+      "linkedinUrl" | "fullName" | "companyName" | "companyDomain" | "linkedinStatus"
+    >,
     patch: LeadPatch,
   ): Promise<LeadRow | null> {
     const cur = this.leads.get(id);
@@ -236,6 +239,7 @@ export class MemoryRepository implements Repository {
       cur.linkedinUrl !== expected.linkedinUrl ||
       cur.fullName !== expected.fullName ||
       cur.companyName !== expected.companyName ||
+      cur.companyDomain !== expected.companyDomain ||
       cur.linkedinStatus !== expected.linkedinStatus
     )
       return null;
@@ -385,6 +389,12 @@ export class MemoryRepository implements Repository {
     };
     this.linkedin.push(out);
     return Promise.resolve({ ...out });
+  }
+
+  clearLinkedInResults(leadId: string): Promise<void> {
+    for (let i = this.linkedin.length - 1; i >= 0; i--)
+      if (this.linkedin[i]?.leadId === leadId) this.linkedin.splice(i, 1);
+    return Promise.resolve();
   }
 
   latestLinkedInResult(leadId: string): Promise<LinkedInResultRow | null> {

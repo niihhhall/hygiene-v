@@ -19,6 +19,13 @@ import {
 } from "../agents/linkedin-verify.agent";
 import { classifyLinkedIn } from "../agents/linkedin.agent";
 import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
+import type { LeadRow } from "../db/schema";
+import type { AirtableConfig } from "../services/airtable.service";
+import {
+  WATCHED_FIELDS,
+  fetchWatchedFields,
+  type WatchedField,
+} from "../services/airtable-import.service";
 import type { CallContext } from "../services/provider-client";
 import { lookupLinkedInProfile } from "../services/brightdata.service";
 import { mergeNotes, type StepRunner } from "./lead-hygiene";
@@ -50,12 +57,15 @@ export interface VerifyDayOptions {
   date: string;
   /** Posts the summary; returns whether Slack took it. Never throws. */
   notify: (text: string) => Promise<boolean>;
+  /** Airtable config, so a row the owner just edited is never overwritten. Null in tests. */
+  airtable?: AirtableConfig | null;
 }
 
 /** Checks one lead's profile and stores the outcome. Provider errors never throw. */
 export async function verifyOneLinkedIn(
   s: HygieneServices,
   leadUuid: string,
+  airtableCfg: AirtableConfig | null = null,
 ): Promise<VerifyLeadResult> {
   const lead = await s.repo.getLeadById(leadUuid);
   if (!lead) return { leadId: leadUuid, outcome: "retry", status: null };
@@ -80,10 +90,12 @@ export async function verifyOneLinkedIn(
   const c = classifyLinkedIn(lookup);
   const match = c.profile ? matchProfile(lead, c.profile) : null;
   const d = decideVerification(c.status, match, failedBefore);
+  // Everything the match rule reads: a change to any of them means the answer is stale.
   const expected = {
     linkedinUrl: lead.linkedinUrl,
     fullName: lead.fullName,
     companyName: lead.companyName,
+    companyDomain: lead.companyDomain,
     linkedinStatus: lead.linkedinStatus,
   };
   const retry = { leadId: lead.leadId, outcome: "retry" as const, status: null };
@@ -111,8 +123,31 @@ export async function verifyOneLinkedIn(
   // The stored result carries the match decision: a profile of another person is never
   // stored as live, so no later run can reuse it as a match.
   await storeResult(s, lead.id, c, d.status);
-  const airtable = await syncOne(s, updated.leadId);
+  const airtable = await syncOne(s, updated.leadId, airtableCfg, lead);
   return { leadId: lead.leadId, outcome: d.outcome, status: d.status, airtable };
+}
+
+/**
+ * True when the owner changed a watched field of this lead in Airtable that Neon does not
+ * know yet. Writing the row then would overwrite his edit; the Airtable import (every 30
+ * minutes) copies it first and syncs the row itself. Empty cells never count, as in the import.
+ */
+async function hasOwnerEdit(
+  s: HygieneServices,
+  cfg: AirtableConfig,
+  before: LeadRow,
+): Promise<boolean> {
+  if (!before.airtableRecordId) return false;
+  const now = await fetchWatchedFields(cfg, before.airtableRecordId, s.ctx);
+  const neon: Record<WatchedField, string | null> = {
+    full_name: before.fullName,
+    job_title: before.jobTitle,
+    company_name: before.companyName,
+    company_domain: before.companyDomain,
+    linkedin_url: before.linkedinUrl,
+    linkedin_status: before.linkedinStatus,
+  };
+  return WATCHED_FIELDS.some((f) => now[f] !== null && now[f] !== neon[f]);
 }
 
 async function storeResult(
@@ -137,15 +172,22 @@ async function storeResult(
   });
 }
 
-/** Writes one lead to Airtable right after its check; a failure is retried next run. */
+/**
+ * Writes one lead to Airtable right after its check; a failure is retried next run. With the
+ * Airtable config, the row is read first and left alone when the owner edited it (the lead
+ * stays `pending`, so it is not sent until the import has taken his edit).
+ */
 async function syncOne(
   s: HygieneServices,
   leadId: string,
+  cfg: AirtableConfig | null = null,
+  before: LeadRow | null = null,
 ): Promise<"synced" | "failed" | "skipped"> {
   const review = s.review;
   const lead = await s.repo.getLeadByLeadId(leadId);
   if (!review || !lead) return "skipped";
   try {
+    if (cfg && (await hasOwnerEdit(s, cfg, before ?? lead))) return "skipped";
     const r = await review.syncLead(leadId, { ...s.ctx, leadId: lead.id });
     await s.repo.updateLead(lead.id, {
       airtableSyncStatus: r.status,
@@ -182,7 +224,11 @@ export async function runLinkedInVerifyDay(
   );
   const results: VerifyLeadResult[] = [];
   for (const p of picked)
-    results.push(await steps.run(`verify-${p.leadId}`, () => verifyOneLinkedIn(s, p.id)));
+    results.push(
+      await steps.run(`verify-${p.leadId}`, () =>
+        verifyOneLinkedIn(s, p.id, opts.airtable ?? null),
+      ),
+    );
 
   // Leads checked earlier whose Airtable write failed or never ran (a run stopped between the
   // check and its write): written now. The hygiene sweep only covers finished hygiene runs.
@@ -194,11 +240,13 @@ export async function runLinkedInVerifyDay(
     ].filter(
       (l) =>
         !tried.has(l.leadId) &&
+        // Finished hygiene runs belong to the Airtable sweep; a running one writes itself.
         l.hygieneStatus !== "complete" &&
+        l.hygieneStatus !== "running" &&
         l.linkedinStatus !== "present_needs_existence_check",
     );
     const out: ("synced" | "failed" | "skipped")[] = [];
-    for (const l of due) out.push(await syncOne(s, l.leadId));
+    for (const l of due) out.push(await syncOne(s, l.leadId, opts.airtable ?? null));
     return out;
   });
   const writes = [...results.map((r) => r.airtable), ...recovered];

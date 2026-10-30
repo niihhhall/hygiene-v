@@ -136,6 +136,7 @@ describe.each(implementations)("%s", (_name, impl) => {
         linkedinUrl: lead.linkedinUrl,
         fullName: lead.fullName,
         companyName: lead.companyName,
+        companyDomain: lead.companyDomain,
         linkedinStatus: lead.linkedinStatus,
       };
       const won = await repo.updateLeadIfUnchanged(lead.id, expected, {
