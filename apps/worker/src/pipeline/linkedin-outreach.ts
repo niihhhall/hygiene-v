@@ -33,6 +33,7 @@ import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
 import { isWeekday, windowFor, zonedParts, zonedToUtc } from "../lib/timezone";
 import type { Clock } from "../lib/utils";
 import {
+  OWNER_REPLACEABLE,
   listOwnerSentManually,
   readOwnerFields,
   writeOutreachFields,
@@ -162,9 +163,17 @@ interface AirtableRow {
   row: LinkedinOutreachRow;
 }
 
-/** Writes the outreach fields and records the sync outcome on each outreach row. */
-async function syncAirtable(s: OutreachServices, rows: readonly AirtableRow[]): Promise<void> {
-  if (!rows.length) return;
+/**
+ * Writes the outreach fields and records the sync outcome on each outreach row. A row the
+ * owner marked `sent_manually` in Airtable since the marks were last read is not written
+ * (owner guard); it is taken over in Neon instead. Returns the lead ids taken over.
+ */
+async function syncAirtable(
+  s: OutreachServices,
+  rows: readonly AirtableRow[],
+): Promise<Set<string>> {
+  const takenOver = new Set<string>();
+  if (!rows.length) return takenOver;
   const results = await writeOutreachFields(
     s.airtable,
     rows.map(({ lead, row }) => ({
@@ -178,8 +187,24 @@ async function syncAirtable(s: OutreachServices, rows: readonly AirtableRow[]): 
   );
   for (const r of results) {
     const match = rows.find((x) => x.lead.leadId === r.leadId);
-    if (match) await s.repo.upsertOutreach(match.lead.id, s.mode, { airtableSyncStatus: r.status });
+    if (!match) continue;
+    if (r.status !== "owner_marked") {
+      await s.repo.upsertOutreach(match.lead.id, s.mode, { airtableSyncStatus: r.status });
+      continue;
+    }
+    const row = await s.repo.transitionOutreach(match.lead.id, s.mode, OWNER_REPLACEABLE, {
+      status: "sent_manually",
+      pendingSince: new Date(s.clock.now()),
+      detail: "owner marked sent_manually in Airtable",
+      planDay: null,
+      plannedFor: null,
+      airtableSyncStatus: "synced",
+    });
+    if (row) takenOver.add(r.leadId);
+    // The row moved on meanwhile: the retry sweep writes its new status after reading marks.
+    else await s.repo.upsertOutreach(match.lead.id, s.mode, { airtableSyncStatus: "failed" });
   }
+  return takenOver;
 }
 
 /** Puts `scheduled` rows back to `not_sent` and tells Airtable. Returns how many changed. */
@@ -263,8 +288,9 @@ export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayP
     slots.push({ leadId: lead.leadId, at: new Date(at).toISOString() });
     marked.push({ lead, row });
   }
-  await syncAirtable(s, marked);
-  return { date: day.date, slots };
+  // A lead the owner marked by hand while this plan ran keeps its mark and gets no slot.
+  const takenOver = await syncAirtable(s, marked);
+  return { date: day.date, slots: slots.filter((x) => !takenOver.has(x.leadId)) };
 }
 
 function result(
@@ -556,12 +582,7 @@ const ACCEPTABLE: readonly LiRequestStatus[] = ["sent", "sent_manually", "pendin
 /** Statuses the scout asks IsConnection about. */
 const PENDING: readonly LiRequestStatus[] = ["sent", "sent_manually"];
 /** Statuses an owner `sent_manually` mark in Airtable replaces. */
-const OWNER_MARKABLE: readonly LiRequestStatus[] = [
-  "not_sent",
-  "scheduled",
-  "skipped_owner_hold",
-  "failed",
-];
+const OWNER_MARKABLE = OWNER_REPLACEABLE;
 export const CAMPAIGN_PAGE_SIZE = 100;
 export const CAMPAIGN_MAX_PAGES = 5;
 /** Most pending rows checked with IsConnection per scout run. */

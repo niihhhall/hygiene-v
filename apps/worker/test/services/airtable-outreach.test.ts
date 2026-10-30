@@ -147,10 +147,62 @@ describe("writeOutreachFields", () => {
     expect(
       await writeOutreachFields(
         cfg,
-        [{ leadId: "L-1", recordId: "rec1", status: "scheduled", sentAt: null, acceptedAt: null }],
+        [{ leadId: "L-1", recordId: "rec1", status: "sent", sentAt: null, acceptedAt: null }],
         ctx,
       ),
     ).toEqual([{ leadId: "L-1", status: "failed", error: "HTTP 422" }]);
+  });
+
+  it("leaves a record the owner marked sent_manually alone and writes the rest", async () => {
+    const f = vi.fn<typeof fetch>((input) => {
+      const url = new URL(typeof input === "string" ? input : "https://invalid.example");
+      return Promise.resolve(
+        url.searchParams.has("filterByFormula")
+          ? json(200, {
+              records: [{ id: "rec1", fields: { li_request_status: "sent_manually" } }],
+            })
+          : json(200, { records: [] }),
+      );
+    });
+    const { ctx } = live(f);
+    const row = { sentAt: null, acceptedAt: null };
+    const out = await writeOutreachFields(
+      cfg,
+      [
+        { ...row, leadId: "L-1", recordId: "rec1", status: "scheduled" },
+        { ...row, leadId: "L-2", recordId: "rec2", status: "not_sent" },
+        { ...row, leadId: "L-3", recordId: "rec3", status: "sent" },
+      ],
+      ctx,
+    );
+    expect(out).toEqual([
+      { leadId: "L-1", status: "owner_marked" },
+      { leadId: "L-2", status: "synced" },
+      { leadId: "L-3", status: "synced" },
+    ]);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(urlOf(f, 0).searchParams.get("filterByFormula")).toBe(
+      'AND(OR(RECORD_ID()="rec1",RECORD_ID()="rec2"),{li_request_status}="sent_manually")',
+    );
+    const body = JSON.parse(f.mock.calls[1]?.[1]?.body as string) as {
+      records: { id: string }[];
+    };
+    expect(body.records.map((r) => r.id)).toEqual(["rec2", "rec3"]);
+  });
+
+  it("writes nothing for the batch when the owner guard read fails or is unreadable", async () => {
+    for (const answer of [json(503, { error: "down" }), json(200, { records: "nope" })]) {
+      const f = vi.fn<typeof fetch>(() => Promise.resolve(answer.clone()));
+      const { ctx } = live(f);
+      const out = await writeOutreachFields(
+        cfg,
+        [{ leadId: "L-1", recordId: "rec1", status: "not_sent", sentAt: null, acceptedAt: null }],
+        ctx,
+      );
+      expect(out).toMatchObject([{ leadId: "L-1", status: "failed" }]);
+      expect(out[0]?.error).toMatch(/^owner guard: /);
+      expect(f.mock.calls.every((c) => c[1]?.method !== "PATCH")).toBe(true);
+    }
   });
 
   it("skips a lead with no Airtable record id without calling Airtable", async () => {

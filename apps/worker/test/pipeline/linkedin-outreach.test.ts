@@ -399,6 +399,42 @@ describe("owner switch and requests already sent", () => {
     ).toBe(false);
   });
 
+  it("keeps an owner sent_manually mark set during planning and sends that lead nothing", async () => {
+    const { s, repo, steps, fixtures } = await setup({ leads: 2 });
+    // The mark is not in the list read at the start of planning, but the owner guard right
+    // before the `scheduled` write sees it.
+    fixtures.override("airtable", "/v0/{base}/{table}/owner-guard", () =>
+      ok({ records: [{ id: "rec_T-01", fields: { li_request_status: "sent_manually" } }] }),
+    );
+    const plan = await planOutreachDay(s);
+    expect(plan.slots.map((x) => x.leadId)).toEqual(["T-02"]);
+    expect(airtableWrites(fixtures)).toEqual([{ leadId: "T-02", status: "scheduled" }]);
+    expect(await statusOf(repo, "T-01")).toMatchObject({
+      status: "sent_manually",
+      airtableSyncStatus: "synced",
+      planDay: null,
+    });
+    fixtures.overrides.delete("airtable /v0/{base}/{table}/owner-guard");
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-02"]);
+    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(1);
+    expect(fixtures.of("/MyNetwork/IsConnection")).toHaveLength(1);
+  });
+
+  it("writes nothing for a batch when the owner guard cannot be read", async () => {
+    const { s, repo, fixtures } = await setup({ leads: 2 });
+    fixtures.override("airtable", "/v0/{base}/{table}/owner-guard", () => ({
+      status: 503,
+      body: {},
+    }));
+    await planOutreachDay(s);
+    expect(airtableWrites(fixtures)).toEqual([]);
+    expect(await statusOf(repo, "T-01")).toMatchObject({
+      status: "scheduled",
+      airtableSyncStatus: "failed",
+    });
+  });
+
   it("plans nothing when the owner's sent_manually marks cannot be read", async () => {
     const { s, repo, steps, fixtures } = await setup({ leads: 2 });
     fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () => ({

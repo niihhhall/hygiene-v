@@ -69,6 +69,13 @@ LinkedIn profile. This is the first time the system reaches out to a person.
   a planning attempt that failed before returning) are planned again first. The send time of
   a retried add is the current time when HeyReach newly adds the lead, and the first
   attempt's time only when it reports the lead as already added by that attempt.
+- **Owner guard on writes.** A mark set after that read is still kept: every write of
+  `not_sent`, `scheduled`, `skipped_owner_hold` or `failed` first reads the records in the
+  batch, and a record already marked `sent_manually` is left alone and taken over in Neon
+  (it gets no slot). If that read fails, nothing in the batch is written and the retry sweep
+  tries again later. Airtable has no conditional update, so a mark set in the fraction of a
+  second between that read and the write can still be lost. A mark set after the write is
+  seen by the send-time check.
 - **Webhook.** `POST /webhooks/heyreach?token=<HEYREACH_WEBHOOK_SECRET>`, outside the bearer
   middleware, fails closed, token compared in constant time, body parsed leniently.
 - **Slack** is an optional incoming webhook. Dry run and tests never post; messages outside

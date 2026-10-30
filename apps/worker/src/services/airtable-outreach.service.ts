@@ -95,10 +95,53 @@ export interface OutreachFieldsRow {
   acceptedAt: Date | null;
 }
 
+/**
+ * Statuses an owner `sent_manually` mark in Airtable replaces. A write of one of these is
+ * guarded: the record is read first and left alone when the owner has marked it.
+ */
+export const OWNER_REPLACEABLE: readonly LiRequestStatus[] = [
+  "not_sent",
+  "scheduled",
+  "skipped_owner_hold",
+  "failed",
+];
+
 export interface OutreachWriteResult {
   leadId: string;
-  status: "synced" | "failed";
+  /** `owner_marked`: Airtable already says `sent_manually`, so nothing was written. */
+  status: "synced" | "failed" | "owner_marked";
   error?: string;
+}
+
+/**
+ * Record ids (of the given ones) whose `li_request_status` is `sent_manually` right now.
+ * Throws on a failed call or an unreadable answer, so the caller fails closed.
+ */
+async function ownerMarkedRecords(
+  cfg: AirtableConfig,
+  recordIds: readonly string[],
+  ctx: CallContext,
+): Promise<Set<string>> {
+  const q = new URLSearchParams();
+  const ids = recordIds.map((id) => `RECORD_ID()=${formulaString(id)}`).join(",");
+  q.set("filterByFormula", `AND(OR(${ids}),{li_request_status}=${formulaString("sent_manually")})`);
+  q.append("fields[]", "li_request_status");
+  q.set("pageSize", "100");
+  const res = await callProvider(ctx, {
+    provider: "airtable",
+    endpoint: "/v0/{base}/{table}/owner-guard",
+    method: "GET",
+    url: `${tableUrl(cfg)}?${q.toString()}`,
+    headers: auth(cfg),
+    payload: { recordIds },
+    cacheTtlMs: 0,
+  });
+  const parsed = RecordsSchema.safeParse(res.body);
+  if (!parsed.success) throw new ResponseShapeError("airtable", "unreadable owner-guard answer");
+  const marked = new Set<string>();
+  for (const r of parsed.data.records)
+    if (r.id && text.parse(r.fields["li_request_status"]) === "sent_manually") marked.add(r.id);
+  return marked;
 }
 
 function errorText(error: unknown): string {
@@ -113,6 +156,12 @@ function errorText(error: unknown): string {
  * would read as an owner hold before the send. A row without a record id comes back as
  * `failed`. Never throws: a failed batch comes back as `failed` rows so the send result
  * still stands.
+ *
+ * Owner guard: a row whose new status is in OWNER_REPLACEABLE is first checked in
+ * Airtable. When the owner has marked it `sent_manually` since the caller last read the
+ * marks, it is not written and comes back as `owner_marked`. If that check fails, the
+ * whole batch comes back `failed` (nothing written). Airtable has no conditional update,
+ * so the read sits right before the write to keep the gap as short as possible.
  */
 export async function writeOutreachFields(
   cfg: AirtableConfig,
@@ -126,7 +175,29 @@ export async function writeOutreachFields(
     else out.push({ leadId: r.leadId, status: "failed", error: "no Airtable record id" });
   }
   for (let i = 0; i < withRecord.length; i += AIRTABLE_BATCH_SIZE) {
-    const batch = withRecord.slice(i, i + AIRTABLE_BATCH_SIZE);
+    const slice = withRecord.slice(i, i + AIRTABLE_BATCH_SIZE);
+    const guarded = slice.filter((r) => OWNER_REPLACEABLE.includes(r.status));
+    let marked = new Set<string>();
+    if (guarded.length) {
+      try {
+        marked = await ownerMarkedRecords(
+          cfg,
+          guarded.map((r) => r.recordId),
+          ctx,
+        );
+      } catch (error) {
+        const message = `owner guard: ${errorText(error)}`;
+        for (const r of slice) out.push({ leadId: r.leadId, status: "failed", error: message });
+        continue;
+      }
+    }
+    const batch: typeof slice = [];
+    for (const r of slice) {
+      if (marked.has(r.recordId) && OWNER_REPLACEABLE.includes(r.status))
+        out.push({ leadId: r.leadId, status: "owner_marked" });
+      else batch.push(r);
+    }
+    if (!batch.length) continue;
     const records = batch.map((r) => ({
       id: r.recordId,
       fields: {

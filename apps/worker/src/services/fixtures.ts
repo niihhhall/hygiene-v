@@ -250,7 +250,11 @@ function airtableOutreachBody(endpoint: string, payload: unknown): FixtureRespon
         ],
       },
     };
-  if (endpoint === "/v0/{base}/{table}/sent-manually" || endpoint === "/v0/{base}/{table}/outreach")
+  if (
+    endpoint === "/v0/{base}/{table}/sent-manually" ||
+    endpoint === "/v0/{base}/{table}/owner-guard" ||
+    endpoint === "/v0/{base}/{table}/outreach"
+  )
     return { status: 200, body: { _fixture: true, records: [] } };
   return null;
 }

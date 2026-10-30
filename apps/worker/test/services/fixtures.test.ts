@@ -143,6 +143,10 @@ describe("dry-run fixtures", () => {
       _fixture: true,
       records: [],
     });
+    expect(respond("airtable", "/v0/{base}/{table}/owner-guard", {}).body).toEqual({
+      _fixture: true,
+      records: [],
+    });
     expect(respond("airtable", "/v0/{base}/{table}/outreach", {}).body).toEqual({
       _fixture: true,
       records: [],
