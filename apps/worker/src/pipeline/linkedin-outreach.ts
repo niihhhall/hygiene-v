@@ -596,7 +596,8 @@ async function alertSendResult(s: OutreachServices, r: SendResult): Promise<bool
     return notify(s, "stopped", stopMessage(r.stop, r.detail ?? null, s.live), r.leadId);
   }
   if (r.status !== "sent" && r.status !== "failed") return false;
-  const lead = await s.repo.getLeadByLeadId(r.leadId);
+  // The name is only for the alert: a database error must never stop the day here.
+  const lead = await s.repo.getLeadByLeadId(r.leadId).catch(() => null);
   const view = { fullName: lead?.fullName ?? null, companyName: lead?.companyName ?? null };
   if (r.status === "sent") return notify(s, "sent", sentMessage(view, s.live), r.leadId);
   // No provider detail in Sentry: HeyReach messages can name the profile.
@@ -650,16 +651,16 @@ export async function runOutreachDay(
     }
     if (stoppedBy || !shortfall || round >= MAX_PLAN_ROUNDS) break;
     const tried = results.map((r) => r.leadId);
-    const lastAt = plan.slots.at(-1)?.at;
-    const notBeforeMs = lastAt === undefined ? 0 : Date.parse(lastAt) + DEFAULT_MIN_GAP_MS;
     const nextRound = String(round + 1);
+    // The gap counts from now, which is after the last real attempt even when a sleep
+    // resumed late; computed inside the step so a replay makes the same plan.
     const next = await steps.run(`plan-day-r${nextRound}`, () =>
-      planOutreachDay(s, { exclude: tried, notBeforeMs }),
+      planOutreachDay(s, { exclude: tried, notBeforeMs: s.clock.now() + DEFAULT_MIN_GAP_MS }),
     );
     if (next.stop) {
       const stop = next.stop;
+      stoppedBy = stop;
       if (!isRoutineStop(stop)) {
-        stoppedBy = stop;
         reportWarning(`LinkedIn sending stopped: ${stop}`, {
           outreach_stop: stop,
           run_mode: s.mode,
