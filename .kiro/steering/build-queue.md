@@ -150,6 +150,12 @@ to date after every piece of work (see `conventions.md`).
   `HEYREACH_CAMPAIGN_ID`. Send window 09:00 to 13:00 New York, Mon to Fri. Owner's switch:
   only Airtable `linkedin_status = linkedin_live` leads are sent, read right before each
   send. Context handover for a new session: `tasks/HANDOVER.md`.
+  Airtable outreach fields added by the owner and checked by API on 2026-10-30:
+  `li_request_status` (single select, the 9 values), `li_request_sent_at` and
+  `li_accepted_at` (date with time, America/New_York). `linkedin_status` also has three
+  owner-added options (Connected, Pending, Not Connected); any of them on a lead means an
+  outreach hold, so the owner tracks requests in `li_request_status` instead.
+  Build: PR #9 (MARKEYE-148, dry run only) in bot review, not merged.
 - Filled and checked: API_TOKEN, DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
   BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`), BOUNCER_API_KEY,
   EMAILABLE_API_KEY, PARALLEL_API_KEY.
