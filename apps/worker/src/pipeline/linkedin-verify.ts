@@ -62,12 +62,42 @@ export interface VerifyDayOptions {
   airtable?: AirtableConfig | null;
 }
 
+/**
+ * Bright Data progress polls per lead in the daily check (MARKEYE-154): about 100 s, and 2
+ * calls each, so one check step stays under the Workers free-plan limit of 50 calls. A
+ * profile still not ready counts as unreadable and is tried again the next day.
+ */
+export const VERIFY_MAX_POLLS = 10;
+/** Airtable writes per recovery step: each reads the row first, about 11 calls. */
+export const RECOVERY_PER_STEP = 3;
+
 /** Checks one lead's profile and stores the outcome. Provider errors never throw. */
 export async function verifyOneLinkedIn(
   s: HygieneServices,
   leadUuid: string,
   airtableCfg: AirtableConfig | null = null,
 ): Promise<VerifyLeadResult> {
+  const { result, syncLeadId } = await checkOneLinkedIn(s, leadUuid);
+  if (syncLeadId === null) return result;
+  return { ...result, airtable: await syncOne(s, syncLeadId, airtableCfg) };
+}
+
+/**
+ * The check without the Airtable write. `syncLeadId` is set when the lead changed and must
+ * be written to Airtable (it stays `pending` until then, so it is never sent before).
+ */
+async function checkOneLinkedIn(
+  s: HygieneServices,
+  leadUuid: string,
+): Promise<{ result: VerifyLeadResult; syncLeadId: string | null }> {
+  const r = await checkLead(s, leadUuid);
+  return "syncLeadId" in r ? r : { result: r, syncLeadId: null };
+}
+
+async function checkLead(
+  s: HygieneServices,
+  leadUuid: string,
+): Promise<VerifyLeadResult | { result: VerifyLeadResult; syncLeadId: string }> {
   const lead = await s.repo.getLeadById(leadUuid);
   if (!lead) return { leadId: leadUuid, outcome: "retry", status: null };
   // Picked at the start of the run; the owner (or the import) may have settled it since.
@@ -78,8 +108,11 @@ export async function verifyOneLinkedIn(
     await s.repo.updateLead(lead.id, { linkedinStatus: "missing" });
     return { leadId: lead.leadId, outcome: "not_found", status: "missing" };
   }
-  const bd = s.brightdata;
-  if (!bd) return { leadId: lead.leadId, outcome: "retry", status: null };
+  if (!s.brightdata) return { leadId: lead.leadId, outcome: "retry", status: null };
+  const bd = {
+    ...s.brightdata,
+    maxPolls: Math.min(s.brightdata.maxPolls ?? VERIFY_MAX_POLLS, VERIFY_MAX_POLLS),
+  };
 
   // Only a recent unreadable answer counts as "failed before": an old success for an earlier
   // link (the owner may have changed it) must not skip the retry for the new one.
@@ -135,8 +168,10 @@ export async function verifyOneLinkedIn(
   // stored answer is then about the old profile, so it is dropped.
   const after = await s.repo.getLeadById(lead.id);
   if (after?.linkedinUrl !== updated.linkedinUrl) await s.repo.clearLinkedInResults(lead.id);
-  const airtable = await syncOne(s, updated.leadId, airtableCfg);
-  return { leadId: lead.leadId, outcome: d.outcome, status: d.status, airtable };
+  return {
+    result: { leadId: lead.leadId, outcome: d.outcome, status: d.status },
+    syncLeadId: updated.leadId,
+  };
 }
 
 /**
@@ -254,32 +289,51 @@ export async function runLinkedInVerifyDay(
     })),
   );
   const results: VerifyLeadResult[] = [];
-  for (const p of picked)
+  const cfg = opts.airtable ?? null;
+  // Check and Airtable write are separate steps (MARKEYE-154: at most 50 calls per step).
+  // A write that never runs leaves the lead `pending`; the recovery below writes it.
+  for (const p of picked) {
+    const checked = await steps.run(`verify-${p.leadId}`, () => checkOneLinkedIn(s, p.id));
+    const syncId = checked.syncLeadId;
     results.push(
-      await steps.run(`verify-${p.leadId}`, () =>
-        verifyOneLinkedIn(s, p.id, opts.airtable ?? null),
-      ),
+      syncId === null
+        ? checked.result
+        : {
+            ...checked.result,
+            airtable: await steps.run(`sync-${p.leadId}`, () => syncOne(s, syncId, cfg)),
+          },
     );
+  }
 
   // Leads checked earlier whose Airtable write failed or never ran (a run stopped between the
   // check and its write): written now. The hygiene sweep only covers finished hygiene runs.
   const tried = new Set(results.map((r) => r.leadId));
-  const recovered = await steps.run("airtable-recovery", async () => {
-    const due = [
+  const due = await steps.run("airtable-recovery-list", async () =>
+    [
       ...(await s.repo.listLeadsBySyncStatus("failed", 50)),
       ...(await s.repo.listLeadsBySyncStatus("pending", 50)),
-    ].filter(
-      (l) =>
-        !tried.has(l.leadId) &&
-        // Finished hygiene runs belong to the Airtable sweep; a running one writes itself.
-        l.hygieneStatus !== "complete" &&
-        l.hygieneStatus !== "running" &&
-        l.linkedinStatus !== "present_needs_existence_check",
+    ]
+      .filter(
+        (l) =>
+          !tried.has(l.leadId) &&
+          // Finished hygiene runs belong to the Airtable sweep; a running one writes itself.
+          l.hygieneStatus !== "complete" &&
+          l.hygieneStatus !== "running" &&
+          l.linkedinStatus !== "present_needs_existence_check",
+      )
+      .map((l) => l.leadId),
+  );
+  const recovered: ("synced" | "failed" | "skipped")[] = [];
+  for (let i = 0; i < due.length; i += RECOVERY_PER_STEP) {
+    const chunk = due.slice(i, i + RECOVERY_PER_STEP);
+    recovered.push(
+      ...(await steps.run(`airtable-recovery-${String(i / RECOVERY_PER_STEP)}`, async () => {
+        const out: ("synced" | "failed" | "skipped")[] = [];
+        for (const id of chunk) out.push(await syncOne(s, id, cfg));
+        return out;
+      })),
     );
-    const out: ("synced" | "failed" | "skipped")[] = [];
-    for (const l of due) out.push(await syncOne(s, l.leadId, opts.airtable ?? null));
-    return out;
-  });
+  }
   const writes = [...results.map((r) => r.airtable), ...recovered];
   const airtable = {
     synced: writes.filter((w) => w === "synced").length,

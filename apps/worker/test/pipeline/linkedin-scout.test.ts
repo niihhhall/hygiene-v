@@ -158,12 +158,13 @@ describe("scout: twice-daily connection check", () => {
     expect((await runScout(s, steps, { summary: false })).accepted).toBe(1);
   });
 
-  it("checks pending rows in chunks of 25", async () => {
+  it("checks all pending rows across chunks with one campaign lookup", async () => {
     const { s, repo, fixtures, steps } = setup();
     for (let n = 1; n <= 30; n++) await withRow(repo, n);
     const summary = await runScout(s, steps, { summary: false });
     expect(summary.checked).toBe(30);
-    expect(fixtures.of("/campaign/GetById")).toHaveLength(2);
+    expect(fixtures.of("/campaign/GetById")).toHaveLength(1);
+    expect(fixtures.of("/MyNetwork/IsConnection")).toHaveLength(30);
   });
 });
 

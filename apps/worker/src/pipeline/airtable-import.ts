@@ -202,53 +202,81 @@ export async function runAirtableImport(
   };
   if (!rows.length) return { rows: 0, counts, synced: [], deferred: 0, slackDelivered: false };
 
-  const applied = await steps.run("apply", async () => {
-    const out: Applied[] = [];
-    for (const row of rows) {
-      const lead = row.leadId ? await s.repo.getLeadByLeadId(row.leadId) : null;
-      out.push(lead ? await applyEdit(s, lead, row) : await applyNewRow(s, cfg, row));
-    }
-    return out;
-  });
+  // Small steps (MARKEYE-154): on the Workers free plan one step may make 50 outside calls.
+  const applied: Applied[] = [];
+  for (let i = 0; i < rows.length; i += IMPORT_ROWS_PER_STEP) {
+    const chunk = rows.slice(i, i + IMPORT_ROWS_PER_STEP);
+    const k = String(i / IMPORT_ROWS_PER_STEP);
+    applied.push(
+      ...(await steps.run(`apply-${k}`, async () => {
+        const out: Applied[] = [];
+        for (const row of chunk) {
+          const lead = row.leadId ? await s.repo.getLeadByLeadId(row.leadId) : null;
+          out.push(lead ? await applyEdit(s, lead, row) : await applyNewRow(s, cfg, row));
+        }
+        return out;
+      })),
+    );
+  }
   for (const a of applied) if (a.kind) counts[a.kind]++;
 
-  const { synced, deferred } = await steps.run("sync-back", async () => {
-    const review = s.review;
-    if (!review) return { synced: [] as string[], deferred: 0 };
-    const before = new Map(rows.map((r) => [r.recordId, r]));
-    const done: string[] = [];
-    let waited = 0;
-    for (const a of applied) {
-      if (!a.syncLeadId) continue;
-      // Each row is read again right before it is written: an owner edit made while this run
-      // worked is not overwritten; it waits for the next run. Airtable has no conditional
-      // write, so a few milliseconds between this read and the write remain.
-      const was = before.get(a.recordId);
-      const fresh = await fetchWatchedFields(cfg, a.recordId, s.ctx).catch(() => null);
-      if (!fresh || (was && !sameFields(was.fields, fresh))) {
-        waited++;
-        continue;
-      }
-      const lead = await s.repo.getLeadByLeadId(a.syncLeadId);
-      if (!lead) continue;
-      const r = await review
-        .syncLead(a.syncLeadId, { ...s.ctx, leadId: lead.id })
-        .catch(() => ({ status: "failed" as const, recordId: null }));
-      await s.repo.updateLead(lead.id, {
-        airtableSyncStatus: r.status,
-        ...(r.status === "synced"
-          ? {
-              lastSyncedAt: new Date(s.clock.now()),
-              airtableRecordId: r.recordId ?? lead.airtableRecordId,
-            }
-          : {}),
-      });
-      if (r.status === "synced") done.push(a.syncLeadId);
-    }
-    return { synced: done, deferred: waited };
-  });
+  const synced: string[] = [];
+  let deferred = 0;
+  for (let i = 0; i < applied.length; i += IMPORT_ROWS_PER_STEP) {
+    const chunk = applied.slice(i, i + IMPORT_ROWS_PER_STEP);
+    const r = await steps.run(`sync-back-${String(i / IMPORT_ROWS_PER_STEP)}`, () =>
+      syncBack(s, cfg, rows, chunk),
+    );
+    synced.push(...r.synced);
+    deferred += r.deferred;
+  }
 
   const text = importSummaryMessage(counts, s.mode === "live");
   const slackDelivered = text ? await steps.run("notify", () => notify(text)) : false;
   return { rows: rows.length, counts, synced, deferred, slackDelivered };
+}
+
+/** Rows per import step: a new row costs about 11 calls, a sync-back about 12. */
+export const IMPORT_ROWS_PER_STEP = 3;
+
+/** Writes our values back for the applied rows the owner did not touch meanwhile. */
+async function syncBack(
+  s: HygieneServices,
+  cfg: AirtableConfig,
+  rows: readonly OwnerChangedRow[],
+  applied: readonly Applied[],
+): Promise<{ synced: string[]; deferred: number }> {
+  const review = s.review;
+  if (!review) return { synced: [], deferred: 0 };
+  const before = new Map(rows.map((r) => [r.recordId, r]));
+  const done: string[] = [];
+  let waited = 0;
+  for (const a of applied) {
+    if (!a.syncLeadId) continue;
+    // Each row is read again right before it is written: an owner edit made while this run
+    // worked is not overwritten; it waits for the next run. Airtable has no conditional
+    // write, so a few milliseconds between this read and the write remain.
+    const was = before.get(a.recordId);
+    const fresh = await fetchWatchedFields(cfg, a.recordId, s.ctx).catch(() => null);
+    if (!fresh || (was && !sameFields(was.fields, fresh))) {
+      waited++;
+      continue;
+    }
+    const lead = await s.repo.getLeadByLeadId(a.syncLeadId);
+    if (!lead) continue;
+    const r = await review
+      .syncLead(a.syncLeadId, { ...s.ctx, leadId: lead.id })
+      .catch(() => ({ status: "failed" as const, recordId: null }));
+    await s.repo.updateLead(lead.id, {
+      airtableSyncStatus: r.status,
+      ...(r.status === "synced"
+        ? {
+            lastSyncedAt: new Date(s.clock.now()),
+            airtableRecordId: r.recordId ?? lead.airtableRecordId,
+          }
+        : {}),
+    });
+    if (r.status === "synced") done.push(a.syncLeadId);
+  }
+  return { synced: done, deferred: waited };
 }
