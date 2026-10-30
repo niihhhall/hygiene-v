@@ -3,7 +3,7 @@ import { MemoryRepository } from "../../src/db/memory-repository";
 import { parseEnv } from "../../src/lib/env";
 import { noopLogger } from "../../src/lib/logger";
 import { inlineSteps } from "../../src/pipeline/lead-hygiene";
-import { runLinkedInVerifyDay } from "../../src/pipeline/linkedin-verify";
+import { runLinkedInVerifyDay, verifyOneLinkedIn } from "../../src/pipeline/linkedin-verify";
 import { buildServices, type ReviewSink } from "../../src/pipeline/services";
 import { dryRunFixtures } from "../../src/services/fixtures";
 import type { FixtureResponder, FixtureResponse } from "../../src/services/provider-client";
@@ -166,6 +166,57 @@ describe("runLinkedInVerifyDay", () => {
     expect(summary.results[0]).toMatchObject({ outcome: "live", airtable: "skipped" });
     expect(synced).toEqual([]);
     expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("pending");
+  });
+
+  it("retries a failed Airtable write on the next run even though Airtable still says unchecked", async () => {
+    const lead = await repo.getLeadByLeadId("T-01");
+    if (lead) await repo.updateLead(lead.id, { airtableRecordId: "recT01" });
+    let down = true;
+    const fx = brightData({ 1: live("Test Lead1", "Example Firm 1") });
+    const stillUnchecked: FixtureResponder = {
+      respond(provider, endpoint, payload) {
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/{record}")
+          return {
+            status: 200,
+            body: { id: "recT01", fields: { linkedin_status: "present_needs_existence_check" } },
+          };
+        return fx.respond(provider, endpoint, payload);
+      },
+    };
+    const flakySink: ReviewSink = {
+      syncLead: (leadId) => {
+        if (down) return Promise.reject(new Error("airtable down"));
+        synced.push(leadId);
+        return Promise.resolve({ status: "synced", recordId: "recT01" });
+      },
+    };
+    const s = buildServices(parseEnv({ RUN_MODE: "test" }), repo, noopLogger, {
+      clock,
+      fixtures: stillUnchecked,
+      review: flakySink,
+    });
+    const opts = {
+      limit: 1,
+      date: "2026-10-31",
+      notify: () => Promise.resolve(true),
+      airtable: { apiToken: "t", baseId: "appTest", table: "Leads" },
+    };
+    await runLinkedInVerifyDay(s, inlineSteps, opts);
+    expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("failed");
+    down = false;
+    // The second run also checks the next lead (T-02); T-01's failed write is retried too.
+    await runLinkedInVerifyDay(s, inlineSteps, opts);
+    expect(synced).toContain("T-01");
+    expect((await repo.getLeadByLeadId("T-01"))?.airtableSyncStatus).toBe("synced");
+  });
+
+  it("skips a lead the owner settled after the run picked it", async () => {
+    const s = services(brightData({ 1: live("Test Lead1", "Example Firm 1") }));
+    const lead = await repo.getLeadByLeadId("T-01");
+    if (lead) await repo.updateLead(lead.id, { linkedinStatus: "linkedin_live" });
+    const r = await verifyOneLinkedIn(s, lead?.id ?? "");
+    expect(r).toMatchObject({ outcome: "retry", status: null });
+    expect(await status("T-01")).toBe("linkedin_live");
   });
 
   it("stores a profile of another person as unknown, never as live", async () => {

@@ -69,6 +69,9 @@ export async function verifyOneLinkedIn(
 ): Promise<VerifyLeadResult> {
   const lead = await s.repo.getLeadById(leadUuid);
   if (!lead) return { leadId: leadUuid, outcome: "retry", status: null };
+  // Picked at the start of the run; the owner (or the import) may have settled it since.
+  if (lead.linkedinStatus !== "present_needs_existence_check")
+    return { leadId: lead.leadId, outcome: "retry", status: null };
   const url = normalizeLinkedInUrl(lead.linkedinUrl)?.url ?? null;
   if (!url) {
     await s.repo.updateLead(lead.id, { linkedinStatus: "missing" });
@@ -123,7 +126,7 @@ export async function verifyOneLinkedIn(
   // The stored result carries the match decision: a profile of another person is never
   // stored as live, so no later run can reuse it as a match.
   await storeResult(s, lead.id, c, d.status);
-  const airtable = await syncOne(s, updated.leadId, airtableCfg, lead);
+  const airtable = await syncOne(s, updated.leadId, airtableCfg);
   return { leadId: lead.leadId, outcome: d.outcome, status: d.status, airtable };
 }
 
@@ -135,19 +138,26 @@ export async function verifyOneLinkedIn(
 async function hasOwnerEdit(
   s: HygieneServices,
   cfg: AirtableConfig,
-  before: LeadRow,
+  lead: LeadRow,
 ): Promise<boolean> {
-  if (!before.airtableRecordId) return false;
-  const now = await fetchWatchedFields(cfg, before.airtableRecordId, s.ctx);
+  if (!lead.airtableRecordId) return false;
+  const now = await fetchWatchedFields(cfg, lead.airtableRecordId, s.ctx);
   const neon: Record<WatchedField, string | null> = {
-    full_name: before.fullName,
-    job_title: before.jobTitle,
-    company_name: before.companyName,
-    company_domain: before.companyDomain,
-    linkedin_url: before.linkedinUrl,
-    linkedin_status: before.linkedinStatus,
+    full_name: lead.fullName,
+    job_title: lead.jobTitle,
+    company_name: lead.companyName,
+    company_domain: lead.companyDomain,
+    linkedin_url: lead.linkedinUrl,
+    linkedin_status: lead.linkedinStatus,
   };
-  return WATCHED_FIELDS.some((f) => now[f] !== null && now[f] !== neon[f]);
+  return WATCHED_FIELDS.some((f) => {
+    const v = now[f];
+    if (v === null || v === neon[f]) return false;
+    // Airtable still showing "unchecked" is our own write not yet done (the check moved the
+    // status on, or an earlier write failed), not the owner's edit. Any other status he set
+    // (for example to stop a lead) is his, and is never overwritten.
+    return !(f === "linkedin_status" && v === "present_needs_existence_check");
+  });
 }
 
 async function storeResult(
@@ -181,13 +191,12 @@ async function syncOne(
   s: HygieneServices,
   leadId: string,
   cfg: AirtableConfig | null = null,
-  before: LeadRow | null = null,
 ): Promise<"synced" | "failed" | "skipped"> {
   const review = s.review;
   const lead = await s.repo.getLeadByLeadId(leadId);
   if (!review || !lead) return "skipped";
   try {
-    if (cfg && (await hasOwnerEdit(s, cfg, before ?? lead))) return "skipped";
+    if (cfg && (await hasOwnerEdit(s, cfg, lead))) return "skipped";
     const r = await review.syncLead(leadId, { ...s.ctx, leadId: lead.id });
     await s.repo.updateLead(lead.id, {
       airtableSyncStatus: r.status,

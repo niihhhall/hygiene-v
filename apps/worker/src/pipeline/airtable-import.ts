@@ -72,14 +72,15 @@ async function applyEdit(
     })),
   ];
   await s.repo.insertAirtableChanges(log);
+  // A new link: answers about the old profile must never be reused for it. Cleared before
+  // the new link is stored, so a failed clear is repeated on retry (the change still shows).
+  if (plan.patch.linkedinUrl !== undefined) await s.repo.clearLinkedInResults(lead.id);
   const notes = plan.invalid.map((i) => `airtable: ${i.field} value not usable, kept the old one`);
   if (plan.changes.length || notes.length)
     await s.repo.updateLead(lead.id, {
       ...plan.patch,
       ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
     });
-  // A new link: answers about the old profile must never be reused for it.
-  if (plan.patch.linkedinUrl !== undefined) await s.repo.clearLinkedInResults(lead.id);
   // Synced even without a change: refreshes last_synced_at so the row is not read again.
   return {
     recordId: row.recordId,

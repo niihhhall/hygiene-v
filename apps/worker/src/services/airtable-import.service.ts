@@ -112,9 +112,10 @@ export async function fetchOwnerChangedRows(
       });
     }
     offset = parsed.data.offset;
-    if (!offset) break;
+    if (!offset) return out;
   }
-  return out;
+  // Never a partial scan: failing loudly (Sentry, Slack) beats silently skipping later edits.
+  throw new Error(`Airtable owner-change scan has more than ${String(MAX_PAGES)} pages`);
 }
 
 // TODO(confirm-schema): Airtable get record.
