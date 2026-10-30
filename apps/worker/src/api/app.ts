@@ -21,10 +21,12 @@ import { reportError } from "../lib/sentry";
 import type { Logger } from "../lib/logger";
 import { sha256Hex } from "../lib/utils";
 import { mergeNotes } from "../pipeline/lead-hygiene";
+import { parseHeyReachWebhook } from "../services/heyreach.service";
 import { storedProviderName } from "../services/provider-client";
-import { EVENTS, eventIds } from "../inngest/client";
+import { EVENTS, eventIds, HeyReachWebhookEventSchema } from "../inngest/client";
 
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
+export const MAX_WEBHOOK_BYTES = 64 * 1024;
 export const MANUAL_EMAIL_CONFIDENCE = 95;
 
 export interface OutboundEvent {
@@ -271,6 +273,42 @@ export function createApp(deps: ApiDeps) {
         verification_budget: { limit: deps.env.VERIFICATION_CREDIT_BUDGET, used },
       },
     });
+  });
+
+  // ---- HeyReach webhook (ADR 0004): outside the bearer middleware, token in the query ----
+  // HeyReach documents no signing or custom header, so the secret is part of the webhook
+  // URL. Fails closed when HEYREACH_WEBHOOK_SECRET is unset. The token is never logged.
+  app.post("/webhooks/heyreach", async (c) => {
+    const secret = deps.env.HEYREACH_WEBHOOK_SECRET;
+    const token = c.req.query("token") ?? "";
+    if (!secret || token === "" || !(await tokensMatch(token, secret)))
+      throw new ApiError(401, "UNAUTHORIZED", "missing or invalid webhook token");
+    const declared = Number(c.req.header("content-length") ?? "0");
+    const tooLarge = () =>
+      new ApiError(413, "PAYLOAD_TOO_LARGE", `body must be at most ${MAX_WEBHOOK_BYTES} bytes`);
+    if (declared > MAX_WEBHOOK_BYTES) throw tooLarge();
+    const text = await c.req.text();
+    if (new TextEncoder().encode(text).length > MAX_WEBHOOK_BYTES) throw tooLarge();
+    let body: unknown;
+    try {
+      body = JSON.parse(text) as unknown;
+    } catch {
+      throw new ApiError(422, "VALIDATION_FAILED", "body is not valid JSON");
+    }
+    const parsed = parseHeyReachWebhook(body);
+    if (!parsed) throw new ApiError(422, "VALIDATION_FAILED", "body must be a JSON object");
+    // Other event types, or no profile URL: answer 202 so HeyReach does not retry.
+    const event = HeyReachWebhookEventSchema.safeParse(parsed);
+    if (!event.success) return c.json({ ignored: true }, 202);
+    const urlHash = await sha256Hex(event.data.profileUrl);
+    await deps.sendEvents([
+      {
+        name: EVENTS.heyreachWebhook,
+        id: eventIds.heyreachWebhook(event.data.eventType, urlHash, event.data.occurredAt),
+        data: { ...event.data },
+      },
+    ]);
+    return c.json({ accepted: true }, 202);
   });
 
   // ---- everything below requires the bearer token ----

@@ -167,8 +167,106 @@ function hunterBody(payload: unknown): unknown {
   };
 }
 
+/** Fake HeyReach sender account id used by every fixture (never a real id). */
+export const FIXTURE_HEYREACH_ACCOUNT_ID = 1001;
+
+/**
+ * HeyReach in its native shape (ADR 0004): a running campaign with one healthy sender,
+ * IsConnection true for about 10% of profiles before a send and 40% at a scout check, adds
+ * that succeed except about 5% already in the campaign, and no campaign leads yet.
+ */
+function heyreachBody(endpoint: string, payload: unknown): FixtureResponse {
+  const hash = field(payload, "profileHash");
+  switch (endpoint) {
+    case "/campaign/GetById":
+      return {
+        status: 200,
+        body: {
+          _fixture: true,
+          id: Number(field(payload, "campaignId")) || 2002,
+          name: "Fixture campaign",
+          status: "IN_PROGRESS",
+          campaignAccountIds: [FIXTURE_HEYREACH_ACCOUNT_ID],
+        },
+      };
+    case "/li_account/GetAll":
+      return {
+        status: 200,
+        body: {
+          _fixture: true,
+          totalCount: 1,
+          items: [
+            {
+              id: FIXTURE_HEYREACH_ACCOUNT_ID,
+              authIsValid: true,
+              connectionRequestCooldown: false,
+              isActive: true,
+            },
+          ],
+        },
+      };
+    case "/MyNetwork/IsConnection": {
+      const purpose = field(payload, "purpose");
+      const share = purpose === "scout" ? 40 : 10;
+      return {
+        status: 200,
+        body: { _fixture: true, isConnection: bucket(`heyreach:${hash}:${purpose}`) < share },
+      };
+    }
+    case "/campaign/AddLeadsToCampaignV2": {
+      const updatedOnly = bucket(`heyreach-add:${hash}`) < 5;
+      return {
+        status: 200,
+        body: {
+          _fixture: true,
+          addedLeadsCount: updatedOnly ? 0 : 1,
+          updatedLeadsCount: updatedOnly ? 1 : 0,
+          failedLeadsCount: 0,
+        },
+      };
+    }
+    case "/campaign/GetLeadsFromCampaign":
+      return { status: 200, body: { _fixture: true, totalCount: 0, items: [] } };
+    default:
+      return {
+        status: 404,
+        body: { _fixture: true, error: `no fixture for heyreach ${endpoint}` },
+      };
+  }
+}
+
+/** Airtable outreach endpoints (ADR 0004): every looked-up lead is still `linkedin_live`. */
+function airtableOutreachBody(endpoint: string, payload: unknown): FixtureResponse | null {
+  if (endpoint === "/v0/{base}/{table}/lookup")
+    return {
+      status: 200,
+      body: {
+        _fixture: true,
+        records: [
+          {
+            id: "recFixture",
+            fields: { lead_id: field(payload, "leadId"), linkedin_status: "linkedin_live" },
+          },
+        ],
+      },
+    };
+  if (
+    endpoint === "/v0/{base}/{table}/sent-manually" ||
+    endpoint === "/v0/{base}/{table}/owner-guard" ||
+    endpoint === "/v0/{base}/{table}/outreach"
+  )
+    return { status: 200, body: { _fixture: true, records: [] } };
+  return null;
+}
+
 export const dryRunFixtures: FixtureResponder = {
   respond(provider, endpoint, payload): FixtureResponse {
+    if (provider === "heyreach") return heyreachBody(endpoint, payload);
+    if (provider === "slack") return { status: 200, body: { _fixture: true, text: "ok" } };
+    if (provider === "airtable") {
+      const outreach = airtableOutreachBody(endpoint, payload);
+      if (outreach) return outreach;
+    }
     if (provider === "prospeo") return prospeoBody(payload);
     if (provider === "brightdata_unlocker")
       return {

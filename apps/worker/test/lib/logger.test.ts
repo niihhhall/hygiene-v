@@ -35,6 +35,13 @@ describe("logger", () => {
     });
   });
 
+  it("redacts a Slack webhook URL field", () => {
+    const { logger, lines } = capture();
+    logger.info("alert", { slackWebhookUrl: "https://example.com/services/hook-secret" });
+    expect(lines[0]).toMatchObject({ slackWebhookUrl: "[REDACTED]" });
+    expect(JSON.stringify(lines[0])).not.toContain("hook-secret");
+  });
+
   it("omits provider payloads entirely", () => {
     const { logger, lines } = capture();
     logger.info("resp", { raw: { email: "jane@acme.com" }, response_payload: { a: 1 } });

@@ -12,6 +12,7 @@ export function migrationsFolder(): string {
 }
 
 export const TABLES = [
+  "linkedin_outreach",
   "agent_runs",
   "provider_responses",
   "linkedin_results",

@@ -442,6 +442,228 @@ describe.each(implementations)("%s", (_name, impl) => {
     });
   });
 
+  describe("linkedin outreach", () => {
+    /** A lead that passed hygiene: ready for phase 2 with a live LinkedIn profile. */
+    async function readyLead(id: string, over: Parameters<Repository["updateLead"]>[1] = {}) {
+      const { lead } = await repo.upsertLead(
+        normalizedLead({
+          lead_id: id,
+          full_name: "Test Lead",
+          linkedin_url: `https://www.linkedin.com/in/fixture-lead-${id}`,
+        }),
+      );
+      return repo.updateLead(lead.id, {
+        nextAction: "ready_for_phase_2",
+        linkedinStatus: "linkedin_live",
+        airtableSyncStatus: "synced",
+        airtableRecordId: `rec_${id}`,
+        ...over,
+      });
+    }
+
+    it("keeps one row per (lead, mode), with live and dry-run rows independent", async () => {
+      const lead = await readyLead("O-1");
+      const first = await repo.upsertOutreach(lead.id, "dry_run", {});
+      expect(first).toMatchObject({
+        leadId: lead.id,
+        mode: "dry_run",
+        status: "not_sent",
+        hold: false,
+        airtableSyncStatus: "pending",
+        requestSentAt: null,
+      });
+      const plannedFor = new Date("2026-11-02T14:05:00Z");
+      const again = await repo.upsertOutreach(lead.id, "dry_run", {
+        status: "scheduled",
+        planDay: "2026-11-02",
+        plannedFor,
+      });
+      expect(again.id).toBe(first.id);
+      expect(again).toMatchObject({ status: "scheduled", planDay: "2026-11-02", plannedFor });
+      // An update that leaves a field out keeps it.
+      expect(await repo.upsertOutreach(lead.id, "dry_run", { detail: "x" })).toMatchObject({
+        status: "scheduled",
+        plannedFor,
+        detail: "x",
+      });
+
+      expect(await repo.getOutreach(lead.id, "live")).toBeNull();
+      const live = await repo.upsertOutreach(lead.id, "live", { status: "sent" });
+      expect(live.id).not.toBe(first.id);
+      expect((await repo.getOutreach(lead.id, "dry_run"))?.status).toBe("scheduled");
+      expect((await repo.getOutreach(lead.id, "live"))?.status).toBe("sent");
+    });
+
+    it("never lifts an owner hold", async () => {
+      const lead = await readyLead("O-1");
+      await repo.upsertOutreach(lead.id, "live", {
+        status: "skipped_owner_hold",
+        hold: true,
+        holdReason: "linkedin_unknown",
+      });
+      const after = await repo.upsertOutreach(lead.id, "live", { status: "not_sent", hold: false });
+      expect(after).toMatchObject({
+        status: "not_sent",
+        hold: true,
+        holdReason: "linkedin_unknown",
+      });
+      const moved = await repo.transitionOutreach(lead.id, "live", ["not_sent"], {
+        status: "scheduled",
+        hold: false,
+      });
+      expect(moved?.hold).toBe(true);
+      expect((await repo.getOutreach(lead.id, "live"))?.hold).toBe(true);
+      // A hold given on the first insert is stored too.
+      const other = await readyLead("O-2");
+      expect((await repo.upsertOutreach(other.id, "live", { hold: true })).hold).toBe(true);
+    });
+
+    it("transitions only from allowed statuses and only once", async () => {
+      const lead = await readyLead("O-1");
+      expect(
+        await repo.transitionOutreach(lead.id, "live", ["sent"], { status: "accepted" }),
+      ).toBeNull();
+      await repo.upsertOutreach(lead.id, "live", { status: "not_sent" });
+      expect(
+        await repo.transitionOutreach(lead.id, "live", ["sent", "sent_manually"], {
+          status: "accepted",
+        }),
+      ).toBeNull();
+      await repo.upsertOutreach(lead.id, "live", { status: "sent" });
+      const acceptedAt = new Date("2026-11-03T10:00:00Z");
+      const won = await repo.transitionOutreach(lead.id, "live", ["sent", "sent_manually"], {
+        status: "accepted",
+        acceptedAt,
+      });
+      expect(won).toMatchObject({ status: "accepted", acceptedAt });
+      expect(
+        await repo.transitionOutreach(lead.id, "live", ["sent", "sent_manually"], {
+          status: "accepted",
+          acceptedAt,
+        }),
+      ).toBeNull();
+      expect(await repo.transitionOutreach(lead.id, "live", [], { status: "failed" })).toBeNull();
+      expect(
+        await repo.transitionOutreach(lead.id, "dry_run", ["accepted"], { status: "failed" }),
+      ).toBeNull();
+      expect((await repo.getOutreach(lead.id, "live"))?.status).toBe("accepted");
+    });
+
+    it("lists eligible leads: ready, live, URL, in Airtable, no row or not_sent without hold", async () => {
+      const fresh = await readyLead("E-01");
+      const notSent = await readyLead("E-02");
+      await repo.upsertOutreach(notSent.id, "live", { status: "not_sent" });
+      const held = await readyLead("E-03");
+      await repo.upsertOutreach(held.id, "live", { status: "not_sent", hold: true });
+      const scheduled = await readyLead("E-04");
+      await repo.upsertOutreach(scheduled.id, "live", { status: "scheduled" });
+      const sent = await readyLead("E-05");
+      await repo.upsertOutreach(sent.id, "live", { status: "sent" });
+      const accepted = await readyLead("E-06");
+      await repo.upsertOutreach(accepted.id, "live", { status: "accepted" });
+      await readyLead("E-07", { nextAction: "manual_review" });
+      await readyLead("E-08", { nextAction: "exclude" });
+      await readyLead("E-09", { linkedinStatus: "linkedin_unknown" });
+      await readyLead("E-10", { linkedinUrl: null });
+      await readyLead("E-11", { linkedinUrl: "  " });
+      // Not in Airtable yet: the owner's switch cannot be read there, so not planned.
+      await readyLead("E-12", { airtableSyncStatus: "pending", airtableRecordId: null });
+      await readyLead("E-13", { airtableSyncStatus: "failed" });
+      await readyLead("E-14", { airtableRecordId: null });
+      // A row in the other mode does not affect this mode.
+      await repo.upsertOutreach(fresh.id, "dry_run", { status: "sent" });
+
+      const live = await repo.listOutreachEligibleLeads("live", 50);
+      expect(live.map((l) => l.leadId)).toEqual(["E-01", "E-02"]);
+      expect(live[0]?.id).toBe(fresh.id);
+      expect((await repo.listOutreachEligibleLeads("live", 1)).map((l) => l.leadId)).toEqual([
+        "E-01",
+      ]);
+      const dry = (await repo.listOutreachEligibleLeads("dry_run", 50)).map((l) => l.leadId);
+      expect(dry).toContain("E-03");
+      expect(dry).not.toContain("E-01");
+    });
+
+    it("claims an acceptance alert once, and only for accepted rows", async () => {
+      const lead = await readyLead("A-1");
+      const at = new Date("2026-11-02T15:00:00Z");
+      expect(await repo.claimOutreachAlert(lead.id, "live", at)).toBeNull();
+      await repo.upsertOutreach(lead.id, "live", { status: "sent" });
+      expect(await repo.claimOutreachAlert(lead.id, "live", at)).toBeNull();
+      await repo.upsertOutreach(lead.id, "live", { status: "accepted" });
+      expect(await repo.claimOutreachAlert(lead.id, "dry_run", at)).toBeNull();
+      expect(await repo.claimOutreachAlert(lead.id, "live", at)).toMatchObject({ alertedAt: at });
+      expect(await repo.claimOutreachAlert(lead.id, "live", new Date())).toBeNull();
+      expect((await repo.getOutreach(lead.id, "live"))?.alertedAt).toEqual(at);
+    });
+
+    it("stores pending_since", async () => {
+      const lead = await readyLead("P-1");
+      const at = new Date("2026-11-02T15:00:00Z");
+      expect((await repo.upsertOutreach(lead.id, "live", {})).pendingSince).toBeNull();
+      expect(
+        (await repo.upsertOutreach(lead.id, "live", { status: "sent_manually", pendingSince: at }))
+          .pendingSince,
+      ).toEqual(at);
+    });
+
+    it("lists rows by status, counts sends since a time and counts per status", async () => {
+      const a = await readyLead("C-1");
+      const b = await readyLead("C-2");
+      const c = await readyLead("C-3");
+      await repo.upsertOutreach(a.id, "live", {
+        status: "sent",
+        requestSentAt: new Date("2026-11-02T14:00:00Z"),
+      });
+      await repo.upsertOutreach(b.id, "live", {
+        status: "sent_manually",
+        requestSentAt: new Date("2026-10-30T14:00:00Z"),
+      });
+      await repo.upsertOutreach(c.id, "live", { status: "accepted" });
+      await repo.upsertOutreach(c.id, "dry_run", {
+        status: "sent",
+        requestSentAt: new Date("2026-11-02T15:00:00Z"),
+      });
+
+      const open = await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 10);
+      expect(open.map((o) => o.leadId).sort()).toEqual([a.id, b.id].sort());
+      expect(await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 1)).toHaveLength(1);
+      expect(await repo.listOutreachByStatus("live", [], 10)).toEqual([]);
+
+      // Filters apply before the limit: the newest matching row is found with limit 1.
+      await repo.upsertOutreach(b.id, "live", { airtableSyncStatus: "failed" });
+      const failed = await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 1, {
+        airtableSyncStatus: "failed",
+      });
+      expect(failed.map((o) => o.leadId)).toEqual([b.id]);
+      await repo.upsertOutreach(a.id, "live", { alertedAt: new Date("2026-11-02T16:00:00Z") });
+      const unalerted = await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 1, {
+        unalerted: true,
+      });
+      expect(unalerted.map((o) => o.leadId)).toEqual([b.id]);
+
+      const since = new Date("2026-11-02T00:00:00Z");
+      expect(await repo.countOutreachSentSince("live", since)).toBe(1);
+      expect(await repo.countOutreachSentSince("live", new Date("2026-10-01T00:00:00Z"))).toBe(2);
+      expect(await repo.countOutreachSentSince("dry_run", since)).toBe(1);
+
+      expect(await repo.outreachStatusCounts("live")).toEqual({
+        sent: 1,
+        sent_manually: 1,
+        accepted: 1,
+      });
+      expect(await repo.outreachStatusCounts("dry_run")).toEqual({ sent: 1 });
+    });
+
+    it("finds a lead by its exact LinkedIn URL", async () => {
+      const lead = await readyLead("U-1");
+      expect(
+        (await repo.findLeadByLinkedinUrl("https://www.linkedin.com/in/fixture-lead-U-1"))?.id,
+      ).toBe(lead.id);
+      expect(await repo.findLeadByLinkedinUrl("https://www.linkedin.com/in/nobody")).toBeNull();
+    });
+  });
+
   describe("csv imports", () => {
     it("deduplicates identical uploads by content hash", async () => {
       const a = await repo.createImport({

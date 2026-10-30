@@ -29,6 +29,7 @@
     "hygiene:approve-email": "pnpm --filter @hygiene/worker hygiene:approve-email",
     "hygiene:linkedin-check": "pnpm --filter @hygiene/worker hygiene:linkedin-check",
     "hygiene:sample": "pnpm --filter @hygiene/worker hygiene:sample",
+    "outreach:dry-run": "pnpm --filter @hygiene/worker outreach:dry-run",
     "hygiene:patterns": "pnpm --filter @hygiene/worker hygiene:patterns"
   },
   "devDependencies": {

@@ -398,6 +398,121 @@ describe("API", () => {
     });
   });
 
+  describe("POST /webhooks/heyreach", () => {
+    const SECRET = "test-only-webhook-secret";
+    const url = `/webhooks/heyreach?token=${SECRET}`;
+    const profileUrl = "https://www.linkedin.com/in/fixture-lead-1";
+    const accepted = {
+      eventType: "CONNECTION_REQUEST_ACCEPTED",
+      timestamp: "2026-10-29T18:00:00Z",
+      lead: {
+        firstName: "Test",
+        lastName: "Lead",
+        companyName: "Example Firm",
+        profileUrl: "http://linkedin.com/in/fixture-lead-1/",
+      },
+    };
+    const post = (a: ReturnType<typeof createApp>, path: string, body: unknown) =>
+      a.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      });
+
+    it("rejects a missing or wrong token, and everything when the secret is unset", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      for (const path of [
+        "/webhooks/heyreach",
+        "/webhooks/heyreach?token=",
+        "/webhooks/heyreach?token=wrong",
+      ]) {
+        const res = await post(hooked, path, accepted);
+        expect(res.status).toBe(401);
+        expect(await res.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+      }
+      expect((await post(build(), url, accepted)).status).toBe(401);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("sends one minimal event with a stable id and answers 202", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      const res = await post(hooked, url, accepted);
+      expect(res.status).toBe(202);
+      expect(await res.json()).toEqual({ accepted: true });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.name).toBe("linkedin/heyreach.webhook.received");
+      expect(sent[0]?.data).toEqual({
+        eventType: "CONNECTION_REQUEST_ACCEPTED",
+        profileUrl,
+        occurredAt: "2026-10-29T18:00:00.000Z",
+      });
+      expect(sent[0]?.id).toMatch(
+        /^heyreach:CONNECTION_REQUEST_ACCEPTED:[0-9a-f]{64}:2026-10-29T18:00:00\.000Z$/,
+      );
+      expect(JSON.stringify(sent)).not.toContain("Test");
+
+      await post(hooked, url, accepted);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]?.id).toBe(sent[0]?.id);
+    });
+
+    it("reads other field names for the event type, URL and time", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      await post(hooked, url, {
+        event_type: "connection_request_sent",
+        linkedInUserProfile: { profileUrl },
+      });
+      expect(sent[0]?.data).toEqual({
+        eventType: "CONNECTION_REQUEST_SENT",
+        profileUrl,
+        occurredAt: null,
+      });
+      expect(sent[0]?.id).toMatch(/^heyreach:CONNECTION_REQUEST_SENT:[0-9a-f]{64}:no-time$/);
+      // A later delivery with a time gets its own id, so it is not dropped as a duplicate.
+      await post(hooked, url, {
+        event_type: "connection_request_sent",
+        linkedInUserProfile: { profileUrl },
+        timestamp: "2026-10-29T15:00:00Z",
+      });
+      expect(sent[1]?.id).not.toBe(sent[0]?.id);
+    });
+
+    it("ignores other event types and bodies without a profile URL", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      for (const body of [
+        { ...accepted, eventType: "MESSAGE_REPLY_RECEIVED" },
+        { eventType: "CONNECTION_REQUEST_ACCEPTED", lead: { profileUrl: "not a url" } },
+      ]) {
+        const res = await post(hooked, url, body);
+        expect(res.status).toBe(202);
+        expect(await res.json()).toEqual({ ignored: true });
+      }
+      expect(sent).toHaveLength(0);
+    });
+
+    it("rejects non-JSON and non-object bodies with 422", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      for (const body of ["not json", "[1,2]", "null", "42"]) {
+        const res = await post(hooked, url, body);
+        expect(res.status).toBe(422);
+      }
+      expect(sent).toHaveLength(0);
+    });
+
+    it("rejects a body above 64 KB with 413", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      const res = await post(hooked, url, { ...accepted, padding: "x".repeat(70 * 1024) });
+      expect(res.status).toBe(413);
+      expect(sent).toHaveLength(0);
+    });
+
+    it("does not open the bearer-protected routes", async () => {
+      const hooked = build({ HEYREACH_WEBHOOK_SECRET: SECRET });
+      const res = await hooked.request(`/api/leads?token=${SECRET}`);
+      expect(res.status).toBe(401);
+    });
+  });
+
   it("hides internal errors behind a generic 500", async () => {
     const failing = createApp({
       env: parseEnv({ API_TOKEN: TOKEN, DATABASE_URL: "x" }),

@@ -1,0 +1,1146 @@
+/**
+ * LinkedIn outreach send path (ADR 0004, MARKEYE-148). Runtime agnostic: the Worker runs it
+ * through Inngest steps, the dry-run script and tests run it inline.
+ *
+ * One day run: plan up to the daily limit at random times inside the send window, then for
+ * each slot sleep until its time and send one plain connection request (HeyReach add). A
+ * stop result ends the day; leads still `scheduled` at the end go back to `not_sent`.
+ *
+ * Provider errors never throw out of a send (they become statuses and stops). Database
+ * errors throw, so Inngest retries the step. Step outputs are small JSON values.
+ */
+import { LI_REQUEST_STATUSES, type LiRequestStatus } from "@hygiene/shared";
+import {
+  acceptanceMessage,
+  accountWarning,
+  dayStopReason,
+  isEligibleForOutreach,
+  isPendingExpired,
+  mapAddLeadsResult,
+  mapCampaignLead,
+  ownerSwitchDecision,
+  planSendTimes,
+  summaryMessage,
+  trackingStoppedMessage,
+  type OutreachStopReason,
+  type OwnerFields,
+  type TrackingStopReason,
+} from "../agents/linkedin-outreach.agent";
+import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
+import type { OutreachPatch } from "../db/repository";
+import type { LeadRow, LinkedinOutreachRow } from "../db/schema";
+import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
+import { isWeekday, windowFor, zonedParts, zonedToUtc } from "../lib/timezone";
+import type { Clock } from "../lib/utils";
+import {
+  OWNER_REPLACEABLE,
+  listOwnerSentManually,
+  readOwnerFields,
+  writeOutreachFields,
+} from "../services/airtable-outreach.service";
+import {
+  addLeadToCampaign,
+  classifyHeyReachError,
+  getCampaign,
+  getCampaignLeads,
+  HEYREACH_EVENT_ACCEPTED,
+  HEYREACH_EVENT_SENT,
+  isConnection,
+  listAccounts,
+  type AddLeadCounts,
+  type HeyReachAccount,
+  type HeyReachCampaign,
+  type HeyReachCampaignLead,
+  type HeyReachCampaignLeadsPage,
+  type HeyReachLead,
+} from "../services/heyreach.service";
+import { storedProviderName, type CallContext } from "../services/provider-client";
+import { postSlack, type SlackResult } from "../services/slack.service";
+import type { OutreachServices } from "./outreach-services";
+
+/** Durable step tools: Inngest `step.run` and `step.sleepUntil`, or inline equivalents. */
+export interface OutreachSteps {
+  run<T>(id: string, fn: () => Promise<T>): Promise<T>;
+  /** Waits until the ISO time `at`. */
+  sleepUntil(id: string, at: string): Promise<void>;
+}
+
+/** Runs steps at once and sleeps on the given clock (CLI and tests). */
+export function inlineOutreachSteps(clock: Clock): OutreachSteps {
+  return {
+    run: (_id, fn) => fn(),
+    sleepUntil: async (_id, at) => {
+      const ms = Date.parse(at) - clock.now();
+      if (ms > 0) await clock.sleep(ms);
+    },
+  };
+}
+
+export interface PlannedSlot {
+  /** External lead id. */
+  leadId: string;
+  /** Send time, ISO. */
+  at: string;
+}
+
+export interface OutreachDayPlan {
+  /** Day in the send zone, YYYY-MM-DD. */
+  date: string;
+  slots: PlannedSlot[];
+  stop?: OutreachStopReason;
+}
+
+export interface SendResult {
+  leadId: string;
+  status: LiRequestStatus;
+  stop?: OutreachStopReason;
+  detail?: string;
+}
+
+export interface OutreachDaySummary {
+  date: string;
+  planned: number;
+  sent: number;
+  alreadyConnected: number;
+  sentManually: number;
+  held: number;
+  failed: number;
+  /** Leads put back to `not_sent` at the end of the day. */
+  reset: number;
+  stoppedBy: OutreachStopReason | null;
+  results: SendResult[];
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Campaign states that accept a new lead (a finished campaign is resumed by the add). */
+const RUNNING_CAMPAIGN = new Set(["IN_PROGRESS", "FINISHED"]);
+const MAX_SCHEDULED_ROWS = 1000;
+
+interface Day {
+  date: string;
+  startMs: number;
+  endMs: number;
+  dayStartMs: number;
+  dayEndMs: number;
+}
+
+function nextDate(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+}
+
+function dayOf(s: OutreachServices, nowMs: number): Day {
+  const w = windowFor(nowMs, s.window, s.zone);
+  return {
+    ...w,
+    dayStartMs: zonedToUtc(w.date, 0, s.zone),
+    dayEndMs: zonedToUtc(nextDate(w.date), 0, s.zone),
+  };
+}
+
+/** provider_health row for HeyReach in this mode (`heyreach:dry_run` outside live). */
+export function heyreachHealthName(s: OutreachServices): string {
+  return storedProviderName("heyreach", s.ctx.mode);
+}
+
+async function stopFor(s: OutreachServices, day: Day, nowMs: number, inWindow: boolean) {
+  const sentToday = await s.repo.countOutreachSentSince(s.mode, new Date(day.dayStartMs));
+  const health = await s.repo.getProviderHealth(heyreachHealthName(s));
+  const stop = dayStopReason({
+    paused: s.paused,
+    trialEndsOn: s.trialEndsOn,
+    today: day.date,
+    health,
+    nowMs,
+    inWindow,
+    sentToday,
+    limit: s.dailyLimit,
+  });
+  return { stop, sentToday };
+}
+
+interface AirtableRow {
+  lead: LeadRow;
+  row: LinkedinOutreachRow;
+}
+
+/**
+ * Writes the outreach fields and records the sync outcome on each outreach row. A row the
+ * owner marked `sent_manually` in Airtable since the marks were last read is not written
+ * (owner guard); it is taken over in Neon instead. Returns the lead ids taken over.
+ */
+async function syncAirtable(
+  s: OutreachServices,
+  rows: readonly AirtableRow[],
+): Promise<Set<string>> {
+  const takenOver = new Set<string>();
+  if (!rows.length) return takenOver;
+  const results = await writeOutreachFields(
+    s.airtable,
+    rows.map(({ lead, row }) => ({
+      leadId: lead.leadId,
+      recordId: lead.airtableRecordId,
+      status: row.status as LiRequestStatus,
+      sentAt: row.requestSentAt,
+      acceptedAt: row.acceptedAt,
+    })),
+    s.ctx,
+  );
+  for (const r of results) {
+    const match = rows.find((x) => x.lead.leadId === r.leadId);
+    if (!match) continue;
+    if (r.status !== "owner_marked") {
+      await s.repo.upsertOutreach(match.lead.id, s.mode, { airtableSyncStatus: r.status });
+      continue;
+    }
+    const row = await s.repo.transitionOutreach(match.lead.id, s.mode, OWNER_REPLACEABLE, {
+      status: "sent_manually",
+      pendingSince: new Date(s.clock.now()),
+      detail: "owner marked sent_manually in Airtable",
+      planDay: null,
+      plannedFor: null,
+      airtableSyncStatus: "synced",
+    });
+    if (row) takenOver.add(r.leadId);
+    // The row moved on meanwhile: the retry sweep writes its new status after reading marks.
+    else await s.repo.upsertOutreach(match.lead.id, s.mode, { airtableSyncStatus: "failed" });
+  }
+  return takenOver;
+}
+
+/** Puts `scheduled` rows back to `not_sent` and tells Airtable. Returns how many changed. */
+async function resetScheduled(
+  s: OutreachServices,
+  rows: readonly LinkedinOutreachRow[],
+): Promise<number> {
+  const changed: AirtableRow[] = [];
+  for (const r of rows) {
+    const row = await s.repo.transitionOutreach(r.leadId, s.mode, ["scheduled"], {
+      status: "not_sent",
+      planDay: null,
+      plannedFor: null,
+    });
+    const lead = row ? await s.repo.getLeadById(r.leadId) : null;
+    if (row && lead) changed.push({ lead, row });
+  }
+  await syncAirtable(s, changed);
+  return changed.length;
+}
+
+/**
+ * Plans today's sends: the owner's `sent_manually` marks are taken over from Airtable first
+ * (so writing `scheduled` or `not_sent` never overwrites one; if they cannot be read,
+ * nothing is reset or planned), then hard stops, then up to `limit - sent today` leads at random times inside the
+ * window, marked `scheduled` in Neon and Airtable. Rows already scheduled for today come
+ * from an earlier attempt of this step that failed before returning (no slot of it ran),
+ * so they are planned again first instead of being dropped. Leftover `scheduled` rows from
+ * an earlier day go back to `not_sent`.
+ */
+export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayPlan> {
+  const now = s.clock.now();
+  const day = dayOf(s, now);
+  const inWindow = isWeekday(now, s.zone) && now < day.endMs;
+  const { stop, sentToday } = await stopFor(s, day, now, inWindow);
+
+  // Owner marks first: a reset writes `not_sent` to Airtable, which must never replace one.
+  const imported = await importOwnerMarks(s);
+  if (imported !== null) {
+    const scheduled = await s.repo.listOutreachByStatus(s.mode, ["scheduled"], MAX_SCHEDULED_ROWS);
+    await resetScheduled(
+      s,
+      scheduled.filter((r) => r.planDay !== day.date),
+    );
+  }
+  if (stop) return { date: day.date, slots: [], stop };
+
+  const room = s.dailyLimit - sentToday;
+  if (room <= 0) return { date: day.date, slots: [], stop: "daily_limit" };
+
+  if (imported === null) return { date: day.date, slots: [], stop: "airtable_unavailable" };
+
+  // Read again: the owner marks above may have moved some of today's rows.
+  const carried = (
+    await s.repo.listOutreachByStatus(s.mode, ["scheduled"], MAX_SCHEDULED_ROWS)
+  ).filter((r) => r.planDay === day.date);
+  const leads: LeadRow[] = [];
+  for (const r of carried.slice(0, room)) {
+    const lead = await s.repo.getLeadById(r.leadId);
+    if (lead) leads.push(lead);
+  }
+  if (leads.length < room)
+    leads.push(...(await s.repo.listOutreachEligibleLeads(s.mode, room - leads.length)));
+  const times = planSendTimes({
+    startMs: day.startMs,
+    endMs: day.endMs,
+    nowMs: now,
+    count: leads.length,
+    random: s.random,
+  });
+  const slots: PlannedSlot[] = [];
+  const marked: AirtableRow[] = [];
+  for (const [i, at] of times.entries()) {
+    const lead = leads[i];
+    if (!lead) break;
+    const row = await s.repo.upsertOutreach(lead.id, s.mode, {
+      status: "scheduled",
+      planDay: day.date,
+      plannedFor: new Date(at),
+    });
+    slots.push({ leadId: lead.leadId, at: new Date(at).toISOString() });
+    marked.push({ lead, row });
+  }
+  // A lead the owner marked by hand while this plan ran keeps its mark and gets no slot.
+  const takenOver = await syncAirtable(s, marked);
+  return { date: day.date, slots: slots.filter((x) => !takenOver.has(x.leadId)) };
+}
+
+function result(
+  leadId: string,
+  status: LiRequestStatus,
+  stop?: OutreachStopReason,
+  detail?: string,
+): SendResult {
+  return {
+    leadId,
+    status,
+    ...(stop === undefined ? {} : { stop }),
+    ...(detail === undefined ? {} : { detail }),
+  };
+}
+
+/** Records a final status for this lead in Neon and Airtable. */
+async function finish(
+  s: OutreachServices,
+  lead: LeadRow,
+  patch: OutreachPatch & { status: LiRequestStatus },
+) {
+  const row = await s.repo.upsertOutreach(lead.id, s.mode, patch);
+  await syncAirtable(s, [{ lead, row }]);
+  return result(lead.leadId, patch.status, undefined, patch.detail ?? undefined);
+}
+
+/** Puts this lead back to `not_sent` (no hold), optionally stopping the day. */
+async function backToNotSent(
+  s: OutreachServices,
+  lead: LeadRow,
+  stop?: OutreachStopReason,
+  detail?: string,
+): Promise<SendResult> {
+  const row = await s.repo.transitionOutreach(lead.id, s.mode, ["scheduled"], {
+    status: "not_sent",
+    planDay: null,
+    plannedFor: null,
+    ...(detail === undefined ? {} : { detail }),
+  });
+  if (row) await syncAirtable(s, [{ lead, row }]);
+  return result(lead.leadId, "not_sent", stop, detail);
+}
+
+/** Stops HeyReach work until the end of today in the send zone. */
+async function stopDay(s: OutreachServices, day: Day, reason: string): Promise<void> {
+  await s.repo.setProviderHealth(heyreachHealthName(s), {
+    state: "cooling_down",
+    cooldownUntil: new Date(day.dayEndMs),
+    lastError: reason,
+  });
+}
+
+/**
+ * Turns a failed HeyReach call into a status: auth stops all sending, unavailable stops the
+ * day, a rejection fails this lead (lead calls) or stops the day (campaign checks). Errors
+ * that are not provider errors are rethrown.
+ */
+async function providerFailure(
+  s: OutreachServices,
+  lead: LeadRow,
+  day: Day,
+  error: unknown,
+  leadCall: boolean,
+): Promise<SendResult> {
+  const c = classifyHeyReachError(error);
+  if (!c) throw error;
+  if (c.kind === "auth") {
+    await s.repo.setProviderHealth(heyreachHealthName(s), {
+      state: "exhausted",
+      lastError: `HeyReach ${c.message}`,
+    });
+    return backToNotSent(s, lead, "heyreach_auth", c.message);
+  }
+  if (c.kind === "unavailable") {
+    await stopDay(s, day, `HeyReach ${c.message}`);
+    return backToNotSent(s, lead, "heyreach_unavailable", c.message);
+  }
+  if (leadCall) return finish(s, lead, { status: "failed", detail: c.message });
+  return backToNotSent(s, lead, "campaign_not_running", c.message);
+}
+
+const isProviderError = (e: unknown) =>
+  e instanceof HttpError ||
+  e instanceof TimeoutError ||
+  e instanceof TypeError ||
+  e instanceof ResponseShapeError;
+
+function heyreachLead(lead: LeadRow, profileUrl: string): HeyReachLead {
+  return {
+    firstName: lead.firstName ?? "",
+    lastName: lead.lastName ?? "",
+    profileUrl,
+    companyName: lead.companyName ?? "",
+    position: lead.jobTitle ?? "",
+  };
+}
+
+/**
+ * Sends one plain connection request, in this order: hard stops, lead still eligible in
+ * Neon, campaign running with exactly one healthy sender, the owner's Airtable switch,
+ * IsConnection, then the HeyReach add. Only acts on a `scheduled` row.
+ */
+export async function sendOneConnection(s: OutreachServices, leadId: string): Promise<SendResult> {
+  const lead = await s.repo.getLeadByLeadId(leadId);
+  if (!lead) return result(leadId, "not_sent", undefined, "lead not found");
+  const row = await s.repo.getOutreach(lead.id, s.mode);
+  if (row?.status !== "scheduled")
+    return result(leadId, (row?.status ?? "not_sent") as LiRequestStatus);
+
+  const ctx: CallContext = { ...s.ctx, leadId: lead.id, logger: s.logger.child({ leadId }) };
+  const now = s.clock.now();
+  const day = dayOf(s, now);
+  const inWindow = isWeekday(now, s.zone) && now >= day.startMs && now < day.endMs;
+
+  // (1) hard stops
+  const { stop } = await stopFor(s, day, now, inWindow);
+  if (stop) return backToNotSent(s, lead, stop);
+
+  // (2) still eligible in Neon
+  const profileUrl = lead.linkedinUrl?.trim() ?? "";
+  if (!isEligibleForOutreach(lead, null) || row.hold || profileUrl === "")
+    return backToNotSent(s, lead, undefined, "no longer eligible");
+
+  // (3) campaign and sender health
+  // Only the HeyReach calls sit inside try, so a database error is never taken for a
+  // provider error.
+  let campaign: HeyReachCampaign;
+  try {
+    campaign = await getCampaign(s.heyreach, ctx);
+  } catch (error) {
+    return await providerFailure(s, lead, day, error, false);
+  }
+  if (!RUNNING_CAMPAIGN.has(campaign.status))
+    return backToNotSent(
+      s,
+      lead,
+      "campaign_not_running",
+      `campaign status ${campaign.status || "unknown"}`,
+    );
+  const [sender] = campaign.accountIds;
+  if (campaign.accountIds.length !== 1 || sender === undefined)
+    return backToNotSent(
+      s,
+      lead,
+      "account_warning",
+      `campaign has ${String(campaign.accountIds.length)} senders, expected 1`,
+    );
+  let accounts: HeyReachAccount[];
+  try {
+    accounts = await listAccounts(s.heyreach, ctx);
+  } catch (error) {
+    return await providerFailure(s, lead, day, error, false);
+  }
+  const account = accounts.find((a) => a.id === sender);
+  if (!account || accountWarning(account)) {
+    const reason = account ? "sender account warning" : "sender account not found";
+    await stopDay(s, day, reason);
+    return backToNotSent(s, lead, "account_warning", reason);
+  }
+
+  // (4) the owner's switch in Airtable, read right before the lead-specific calls
+  let owner: OwnerFields | null;
+  try {
+    owner = await readOwnerFields(s.airtable, lead.leadId, ctx);
+  } catch (error) {
+    if (!isProviderError(error)) throw error;
+    owner = null;
+  }
+  switch (ownerSwitchDecision(owner)) {
+    case "hold":
+      return finish(s, lead, {
+        status: "skipped_owner_hold",
+        hold: true,
+        holdReason: `Airtable linkedin_status is ${owner?.linkedinStatus ?? "empty"}`,
+      });
+    case "sent_manually":
+      return finish(s, lead, {
+        status: "sent_manually",
+        pendingSince: new Date(s.clock.now()),
+        detail: "owner marked sent_manually in Airtable",
+      });
+    case "retry_later":
+      return backToNotSent(s, lead, undefined, "Airtable read failed or record missing");
+    case "proceed":
+      break;
+  }
+
+  // (5) already connected: no request
+  let connected: boolean;
+  try {
+    connected = await isConnection(s.heyreach, sender, profileUrl, "pre_send", ctx);
+  } catch (error) {
+    return await providerFailure(s, lead, day, error, true);
+  }
+  if (connected)
+    return finish(s, lead, {
+      status: "already_connected",
+      lastCheckedAt: new Date(s.clock.now()),
+    });
+
+  // (6) mark the attempt, then add the lead (HeyReach sends the plain request)
+  const attempted = row.addAttemptedAt !== null;
+  const nowAt = new Date(s.clock.now());
+  const attemptAt = row.addAttemptedAt ?? nowAt;
+  if (!attempted) await s.repo.upsertOutreach(lead.id, s.mode, { addAttemptedAt: attemptAt });
+  let counts: AddLeadCounts;
+  try {
+    counts = await addLeadToCampaign(s.heyreach, sender, heyreachLead(lead, profileUrl), ctx);
+  } catch (error) {
+    return await providerFailure(s, lead, day, error, true);
+  }
+
+  // (7) persist
+  switch (mapAddLeadsResult(counts, attempted)) {
+    case "sent": {
+      // Newly added now: the request goes out from this add. Updated only on a retry: an
+      // earlier attempt added it, so that attempt's time is the send time.
+      const sentAt = counts.addedLeadsCount >= 1 ? nowAt : attemptAt;
+      return finish(s, lead, {
+        status: "sent",
+        requestSentAt: sentAt,
+        pendingSince: sentAt,
+        detail: null,
+      });
+    }
+    case "sent_manually":
+      return finish(s, lead, {
+        status: "sent_manually",
+        pendingSince: new Date(s.clock.now()),
+        detail: "lead was already in the HeyReach campaign",
+      });
+    case "failed":
+      return finish(s, lead, {
+        status: "failed",
+        detail: `HeyReach added 0 leads (failed ${String(counts.failedLeadsCount)})`,
+      });
+  }
+}
+
+/**
+ * Every `scheduled` row back to `not_sent` (end of a day run). Owner marks are taken over
+ * first; if Airtable cannot be read the rows stay `scheduled` (never sent: no slot points
+ * at them) and the next plan resets them after reading the marks.
+ */
+export async function resetLeftovers(s: OutreachServices): Promise<number> {
+  if ((await importOwnerMarks(s)) === null) return 0;
+  return resetScheduled(
+    s,
+    await s.repo.listOutreachByStatus(s.mode, ["scheduled"], MAX_SCHEDULED_ROWS),
+  );
+}
+
+/** One weekday run: plan, then sleep until each slot and send, stopping on a stop result. */
+export async function runOutreachDay(
+  s: OutreachServices,
+  steps: OutreachSteps,
+): Promise<OutreachDaySummary> {
+  const plan = await steps.run("plan-day", () => planOutreachDay(s));
+  const results: SendResult[] = [];
+  let stoppedBy: OutreachStopReason | null = plan.stop ?? null;
+  for (const slot of plan.slots) {
+    if (stoppedBy) break;
+    await steps.sleepUntil(`wait-${slot.leadId}`, slot.at);
+    const r = await steps.run(`send-${slot.leadId}`, () => sendOneConnection(s, slot.leadId));
+    results.push(r);
+    if (r.stop) stoppedBy = r.stop;
+  }
+  const reset = await steps.run("reset-leftovers", () => resetLeftovers(s));
+  const count = (status: LiRequestStatus) => results.filter((r) => r.status === status).length;
+  return {
+    date: plan.date,
+    planned: plan.slots.length,
+    sent: count("sent"),
+    alreadyConnected: count("already_connected"),
+    sentManually: count("sent_manually"),
+    held: count("skipped_owner_hold"),
+    failed: count("failed"),
+    reset,
+    stoppedBy,
+    results,
+  };
+}
+
+// ============================================================================ scout (MARKEYE-149)
+
+/** Statuses a lead can be accepted from. */
+const ACCEPTABLE: readonly LiRequestStatus[] = ["sent", "sent_manually", "pending_expired"];
+/** Statuses the scout asks IsConnection about. */
+const PENDING: readonly LiRequestStatus[] = ["sent", "sent_manually"];
+/** Statuses an owner `sent_manually` mark in Airtable replaces. */
+const OWNER_MARKABLE = OWNER_REPLACEABLE;
+export const CAMPAIGN_PAGE_SIZE = 100;
+export const CAMPAIGN_MAX_PAGES = 5;
+/** Most pending rows checked with IsConnection per scout run. */
+export const SCOUT_MAX_ROWS = 500;
+/** IsConnection checks per step, so one step stays short. */
+export const SCOUT_CHUNK = 25;
+/** provider_health lastError prefix once the "tracking stopped" Slack note was claimed. */
+export const TRACKING_STOPPED_MARKER = "tracking stopped, owner notified";
+
+export interface ScoutSummary {
+  /** Set when the trial ended or HeyReach refused the key: nothing was checked. */
+  stoppedBy: TrackingStopReason | null;
+  /** Owner `sent_manually` marks taken over from Airtable. */
+  imported: number;
+  /** Rows whose failed Airtable write was retried. */
+  airtableRetried: number;
+  /** IsConnection checks made. */
+  checked: number;
+  accepted: number;
+  alreadyConnected: number;
+  sentManually: number;
+  failed: number;
+  expired: number;
+  /** Slack acceptance alerts delivered. */
+  alerts: number;
+  /** HeyReach reported the sender account under review; sending stops for today. */
+  accountWarning: boolean;
+  /** Status counts and the message, when the summary was posted. */
+  counts: Partial<Record<LiRequestStatus, number>> | null;
+  summaryText: string | null;
+}
+
+interface ScoutStepResult {
+  /** Lead uuids this step moved to accepted (each gets one alert). */
+  accepted: string[];
+  checked: number;
+  alreadyConnected: number;
+  sentManually: number;
+  failed: number;
+  expired: number;
+  accountWarning: boolean;
+  authFailed: boolean;
+  unavailable: boolean;
+}
+
+const emptyStep = (): ScoutStepResult => ({
+  accepted: [],
+  checked: 0,
+  alreadyConnected: 0,
+  sentManually: 0,
+  failed: 0,
+  expired: 0,
+  accountWarning: false,
+  authFailed: false,
+  unavailable: false,
+});
+
+const leadCtx = (s: OutreachServices, lead: LeadRow): CallContext => ({
+  ...s.ctx,
+  leadId: lead.id,
+  logger: s.logger.child({ leadId: lead.leadId }),
+});
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Moves a lead to `accepted` if its status allows it; null when another caller already did. */
+function claimAcceptance(
+  s: OutreachServices,
+  leadUuid: string,
+  at: Date,
+): Promise<LinkedinOutreachRow | null> {
+  return s.repo.transitionOutreach(leadUuid, s.mode, ACCEPTABLE, {
+    status: "accepted",
+    acceptedAt: at,
+    lastCheckedAt: new Date(s.clock.now()),
+  });
+}
+
+/**
+ * Moves a lead to `accepted` once (from sent, sent_manually or pending_expired) and writes
+ * Airtable. The update is one atomic conditional write, so only one caller gets the row
+ * back: webhook, campaign read and IsConnection never alert twice. The caller posts the
+ * Slack alert in its own step with `alertAcceptance`.
+ */
+export async function acceptLead(
+  s: OutreachServices,
+  leadUuid: string,
+  at: Date,
+): Promise<LinkedinOutreachRow | null> {
+  const row = await claimAcceptance(s, leadUuid, at);
+  if (!row) return null;
+  const lead = await s.repo.getLeadById(leadUuid);
+  if (lead) await syncAirtable(s, [{ lead, row }]);
+  return row;
+}
+
+/**
+ * Posts the one Slack alert for an accepted lead. `alerted_at` is claimed first in one
+ * atomic conditional update, so whoever calls this (webhook, scout, or the scout's sweep of
+ * accepted rows never alerted) only one caller posts.
+ */
+export async function alertAcceptance(s: OutreachServices, leadUuid: string): Promise<SlackResult> {
+  const lead = await s.repo.getLeadById(leadUuid);
+  if (!lead) return { delivered: false, reason: "lead not found" };
+  const claimed = await s.repo.claimOutreachAlert(leadUuid, s.mode, new Date(s.clock.now()));
+  if (!claimed) return { delivered: false, reason: "nothing to alert" };
+  const res = await postSlack(s.slack, acceptanceMessage(lead, s.live), leadCtx(s, lead), {
+    kind: "acceptance",
+    leadId: lead.leadId,
+  });
+  // A failed post gives the claim back, so the scout's sweep of unalerted acceptances posts
+  // it later. Without a webhook URL the log line is the alert, so the claim stays.
+  if (!res.delivered && res.reason !== "not_configured")
+    await s.repo.upsertOutreach(leadUuid, s.mode, { alertedAt: null });
+  return res;
+}
+
+/** Accepted rows that never got their alert (a step failed between accept and alert). */
+async function unalertedAcceptances(s: OutreachServices): Promise<string[]> {
+  return (
+    await s.repo.listOutreachByStatus(s.mode, ["accepted"], SCOUT_MAX_ROWS, { unalerted: true })
+  ).map((r) => r.leadId);
+}
+
+async function alertAll(
+  s: OutreachServices,
+  steps: OutreachSteps,
+  leadUuids: readonly string[],
+): Promise<number> {
+  let delivered = 0;
+  for (const uuid of new Set(leadUuids)) {
+    const r = await steps.run(`alert-${uuid}`, () => alertAcceptance(s, uuid));
+    if (r.delivered) delivered++;
+  }
+  return delivered;
+}
+
+/** HeyReach refused the key during the scout: stop sending and tracking until fixed. */
+async function markAuthFailed(s: OutreachServices, message: string): Promise<void> {
+  await s.repo.setProviderHealth(heyreachHealthName(s), {
+    state: "exhausted",
+    lastError: `HeyReach ${message}`,
+  });
+}
+
+/**
+ * Whether tracking has stopped for good (trial over by date, or HeyReach refused the key).
+ * The first time, it claims the Slack note by writing the marker into provider_health, so
+ * the note is posted once.
+ */
+async function trackingStop(
+  s: OutreachServices,
+): Promise<{ stop: TrackingStopReason | null; notify: boolean }> {
+  const today = zonedParts(s.clock.now(), s.zone).date;
+  const name = heyreachHealthName(s);
+  const health = await s.repo.getProviderHealth(name);
+  let stop: TrackingStopReason | null = null;
+  if (s.trialEndsOn !== undefined && today > s.trialEndsOn) stop = "trial_ended";
+  else if (health?.state === "exhausted" || health?.state === "misconfigured")
+    stop = "heyreach_auth";
+  if (!stop) return { stop: null, notify: false };
+  if (health?.lastError?.startsWith(TRACKING_STOPPED_MARKER)) return { stop, notify: false };
+  await s.repo.setProviderHealth(name, {
+    state: "exhausted",
+    lastError: `${TRACKING_STOPPED_MARKER}: ${stop}`,
+  });
+  return { stop, notify: true };
+}
+
+async function notifyTrackingStopped(s: OutreachServices, reason: TrackingStopReason) {
+  const res = await postSlack(s.slack, trackingStoppedMessage(reason, s.live), s.ctx, {
+    kind: "tracking_stopped",
+    leadId: null,
+  });
+  // A failed post gives the claim back (the marker is dropped, the stop stays), so a later
+  // scout posts the note. Without a webhook URL the log line is the note.
+  if (!res.delivered && res.reason !== "not_configured")
+    await s.repo.setProviderHealth(heyreachHealthName(s), {
+      state: "exhausted",
+      lastError: `HeyReach tracking stopped: ${reason}`,
+    });
+  return res;
+}
+
+/**
+ * Takes over leads the owner marked `sent_manually` in Airtable (requests sent by hand).
+ * Returns how many rows changed, or null when Airtable could not be read.
+ */
+async function importOwnerMarks(s: OutreachServices): Promise<number | null> {
+  let ids: string[];
+  try {
+    ids = await listOwnerSentManually(s.airtable, s.ctx);
+  } catch (error) {
+    if (!isProviderError(error)) throw error;
+    s.logger.warn("reading owner sent_manually marks failed", { error: errorText(error) });
+    return null;
+  }
+  const changed: AirtableRow[] = [];
+  const patch = {
+    status: "sent_manually" as const,
+    pendingSince: new Date(s.clock.now()),
+    detail: "owner marked sent_manually in Airtable",
+  };
+  for (const id of ids) {
+    const lead = await s.repo.getLeadByLeadId(id);
+    if (!lead) continue;
+    const existing = await s.repo.getOutreach(lead.id, s.mode);
+    const row = existing
+      ? await s.repo.transitionOutreach(lead.id, s.mode, OWNER_MARKABLE, {
+          ...patch,
+          planDay: null,
+          plannedFor: null,
+        })
+      : await s.repo.upsertOutreach(lead.id, s.mode, patch);
+    if (row) changed.push({ lead, row });
+  }
+  await syncAirtable(s, changed);
+  return changed.length;
+}
+
+/** Turns a failed HeyReach scout call into flags; non-provider errors are rethrown. */
+async function scoutFailure(
+  s: OutreachServices,
+  out: ScoutStepResult,
+  error: unknown,
+  what: string,
+): Promise<void> {
+  const c = classifyHeyReachError(error);
+  if (!c) throw error;
+  if (c.kind === "auth") {
+    await markAuthFailed(s, c.message);
+    out.authFailed = true;
+  } else if (c.kind === "unavailable") out.unavailable = true;
+  s.logger.warn(`scout: ${what} failed`, { kind: c.kind, error: c.message });
+}
+
+async function applyCampaignLead(
+  s: OutreachServices,
+  item: HeyReachCampaignLead,
+  out: ScoutStepResult,
+  changed: AirtableRow[],
+): Promise<void> {
+  const url = normalizeLinkedInUrl(item.profileUrl)?.url;
+  if (!url) return;
+  const lead = await s.repo.findLeadByLinkedinUrl(url);
+  if (!lead) return;
+  const now = new Date(s.clock.now());
+  const detail = [item.errorCode, item.leadCampaignStatusMessage]
+    .filter((x): x is string => typeof x === "string" && x.trim() !== "")
+    .join(": ")
+    .slice(0, 500);
+  let row: LinkedinOutreachRow | null = null;
+  switch (mapCampaignLead(item)) {
+    case "accepted":
+      row = await claimAcceptance(s, lead.id, now);
+      if (row) out.accepted.push(lead.id);
+      break;
+    case "already_connected":
+      row = await s.repo.transitionOutreach(lead.id, s.mode, PENDING, {
+        status: "already_connected",
+        lastCheckedAt: now,
+        detail: detail || null,
+      });
+      if (row) out.alreadyConnected++;
+      break;
+    case "sent_manually":
+      row = await s.repo.transitionOutreach(lead.id, s.mode, ["sent"], {
+        status: "sent_manually",
+        detail: detail || "HeyReach reports an earlier invitation",
+      });
+      if (row) out.sentManually++;
+      break;
+    case "failed":
+      row = await s.repo.transitionOutreach(lead.id, s.mode, ["sent"], {
+        status: "failed",
+        detail: detail || "HeyReach could not send the request",
+      });
+      if (row) out.failed++;
+      break;
+    case "account_warning":
+      out.accountWarning = true;
+      break;
+    case "sent":
+    case "none":
+      break;
+  }
+  if (row) changed.push({ lead, row });
+}
+
+/** Reads the campaign's leads (pages of 100, at most 5 pages) and applies their state. */
+async function scanCampaignLeads(s: OutreachServices): Promise<ScoutStepResult> {
+  const out = emptyStep();
+  const changed: AirtableRow[] = [];
+  for (let page = 0; page < CAMPAIGN_MAX_PAGES; page++) {
+    let result: HeyReachCampaignLeadsPage;
+    try {
+      result = await getCampaignLeads(
+        s.heyreach,
+        page * CAMPAIGN_PAGE_SIZE,
+        CAMPAIGN_PAGE_SIZE,
+        s.ctx,
+      );
+    } catch (error) {
+      await scoutFailure(s, out, error, "campaign lead read");
+      break;
+    }
+    for (const item of result.items) await applyCampaignLead(s, item, out, changed);
+    const seen = (page + 1) * CAMPAIGN_PAGE_SIZE;
+    // Paging uses the raw page size: a dropped malformed item must not end the scan early.
+    if (result.pageSize < CAMPAIGN_PAGE_SIZE || seen >= result.totalCount) break;
+  }
+  // A refused key is the stronger stop: a day cooldown must not replace it.
+  if (out.accountWarning && !out.authFailed) {
+    const now = s.clock.now();
+    await stopDay(s, dayOf(s, now), "HeyReach AccountUnderReview");
+  }
+  await syncAirtable(s, changed);
+  return out;
+}
+
+/**
+ * IsConnection for one chunk of pending rows: connected means accepted; otherwise a request
+ * older than 21 days becomes `pending_expired`; otherwise only `last_checked_at` changes.
+ */
+async function checkConnections(
+  s: OutreachServices,
+  leadUuids: readonly string[],
+): Promise<ScoutStepResult> {
+  const out = emptyStep();
+  let campaign: HeyReachCampaign;
+  try {
+    campaign = await getCampaign(s.heyreach, s.ctx);
+  } catch (error) {
+    await scoutFailure(s, out, error, "campaign lookup");
+    return out;
+  }
+  const [sender] = campaign.accountIds;
+  if (campaign.accountIds.length !== 1 || sender === undefined) {
+    s.logger.warn("scout: campaign needs exactly one sender", {
+      senders: campaign.accountIds.length,
+    });
+    return out;
+  }
+  const changed: AirtableRow[] = [];
+  for (const uuid of leadUuids) {
+    const row = await s.repo.getOutreach(uuid, s.mode);
+    if (!row || !PENDING.includes(row.status as LiRequestStatus)) continue;
+    const lead = await s.repo.getLeadById(uuid);
+    const url = lead?.linkedinUrl?.trim() ?? "";
+    if (!lead || url === "") continue;
+    let connected: boolean;
+    try {
+      connected = await isConnection(s.heyreach, sender, url, "scout", leadCtx(s, lead));
+    } catch (error) {
+      await scoutFailure(s, out, error, "connection check");
+      if (out.authFailed || out.unavailable) break;
+      continue;
+    }
+    out.checked++;
+    const now = new Date(s.clock.now());
+    if (connected) {
+      const won = await claimAcceptance(s, uuid, now);
+      if (won) {
+        out.accepted.push(uuid);
+        changed.push({ lead, row: won });
+      }
+      continue;
+    }
+    if (isPendingExpired(row, now.getTime())) {
+      const expired = await s.repo.transitionOutreach(uuid, s.mode, PENDING, {
+        status: "pending_expired",
+        lastCheckedAt: now,
+      });
+      if (expired) {
+        out.expired++;
+        changed.push({ lead, row: expired });
+      }
+      continue;
+    }
+    await s.repo.upsertOutreach(uuid, s.mode, { lastCheckedAt: now });
+  }
+  await syncAirtable(s, changed);
+  return out;
+}
+
+/**
+ * Writes Airtable again for outreach rows whose last write failed. Run only after the
+ * owner's marks were read, so a retried `not_sent` or `scheduled` never replaces one.
+ * Returns how many rows were retried.
+ */
+async function retryFailedAirtable(s: OutreachServices): Promise<number> {
+  // Filtered in the query, so failed rows past the oldest SCOUT_MAX_ROWS are still found.
+  const rows = await s.repo.listOutreachByStatus(s.mode, LI_REQUEST_STATUSES, SCOUT_MAX_ROWS, {
+    airtableSyncStatus: "failed",
+  });
+  const todo: AirtableRow[] = [];
+  for (const row of rows) {
+    const lead = await s.repo.getLeadById(row.leadId);
+    if (lead) todo.push({ lead, row });
+  }
+  await syncAirtable(s, todo);
+  return todo.length;
+}
+
+async function postSummary(s: OutreachServices) {
+  const counts = await s.repo.outreachStatusCounts(s.mode);
+  const text = summaryMessage(counts, s.live);
+  const res = await postSlack(s.slack, text, s.ctx, { kind: "summary", leadId: null });
+  return { counts, text, delivered: res.delivered };
+}
+
+/**
+ * The twice-daily scout: stop for good after the trial (one Slack note), take over owner
+ * `sent_manually` marks, read the campaign's leads, ask IsConnection for the remaining sent
+ * and sent_manually rows, expire requests after 21 days, write Airtable for changed rows,
+ * post one Slack alert per new acceptance, and the daily summary when asked.
+ */
+export async function runScout(
+  s: OutreachServices,
+  steps: OutreachSteps,
+  opts: { summary: boolean },
+): Promise<ScoutSummary> {
+  const out: ScoutSummary = {
+    stoppedBy: null,
+    imported: 0,
+    airtableRetried: 0,
+    checked: 0,
+    accepted: 0,
+    alreadyConnected: 0,
+    sentManually: 0,
+    failed: 0,
+    expired: 0,
+    alerts: 0,
+    accountWarning: false,
+    counts: null,
+    summaryText: null,
+  };
+
+  const check = await steps.run("tracking-check", () => trackingStop(s));
+  if (check.stop) {
+    const reason = check.stop;
+    if (check.notify)
+      await steps.run("tracking-stopped-note", () => notifyTrackingStopped(s, reason));
+    return { ...out, stoppedBy: reason };
+  }
+
+  const imported = await steps.run("import-owner-marks", () => importOwnerMarks(s));
+  out.imported = imported ?? 0;
+
+  const results: ScoutStepResult[] = [
+    await steps.run("campaign-leads", () => scanCampaignLeads(s)),
+  ];
+  if (!results.some((r) => r.authFailed)) {
+    const ids = await steps.run("list-pending", async () =>
+      (await s.repo.listOutreachByStatus(s.mode, PENDING, SCOUT_MAX_ROWS)).map((r) => r.leadId),
+    );
+    for (let i = 0; i < ids.length; i += SCOUT_CHUNK) {
+      const chunk = ids.slice(i, i + SCOUT_CHUNK);
+      const r = await steps.run(`check-connections-${String(i / SCOUT_CHUNK)}`, () =>
+        checkConnections(s, chunk),
+      );
+      results.push(r);
+      if (r.authFailed || r.unavailable) break;
+    }
+  }
+
+  for (const r of results) {
+    out.checked += r.checked;
+    out.accepted += r.accepted.length;
+    out.alreadyConnected += r.alreadyConnected;
+    out.sentManually += r.sentManually;
+    out.failed += r.failed;
+    out.expired += r.expired;
+    out.accountWarning ||= r.accountWarning;
+  }
+  const missed = await steps.run("list-unalerted", () => unalertedAcceptances(s));
+  out.alerts = await alertAll(s, steps, [...results.flatMap((r) => r.accepted), ...missed]);
+  if (imported !== null)
+    out.airtableRetried = await steps.run("airtable-retry", () => retryFailedAirtable(s));
+
+  if (results.some((r) => r.authFailed)) {
+    const after = await steps.run("tracking-check-after", () => trackingStop(s));
+    const reason = after.stop;
+    if (reason && after.notify)
+      await steps.run("tracking-stopped-note", () => notifyTrackingStopped(s, reason));
+    return { ...out, stoppedBy: reason };
+  }
+
+  if (opts.summary) {
+    const summary = await steps.run("summary", () => postSummary(s));
+    out.counts = summary.counts;
+    out.summaryText = summary.text;
+  }
+  return out;
+}
+
+export interface HeyReachEventInput {
+  eventType: string;
+  profileUrl: string;
+  /** ISO time from the webhook, or null when it had none. */
+  occurredAt: string | null;
+}
+
+export type HeyReachEventOutcome =
+  "accepted" | "duplicate" | "sent_refined" | "ignored" | "unknown_lead";
+
+export interface HeyReachEventResult {
+  outcome: HeyReachEventOutcome;
+  /** Internal lead uuid, when the profile matched a lead. */
+  leadUuid: string | null;
+  alerted: boolean;
+}
+
+function eventTime(s: OutreachServices, occurredAt: string | null): Date {
+  const ms = occurredAt === null ? Number.NaN : Date.parse(occurredAt);
+  const now = s.clock.now();
+  return Number.isFinite(ms) && ms <= now ? new Date(ms) : new Date(now);
+}
+
+async function applyHeyReachEvent(
+  s: OutreachServices,
+  input: HeyReachEventInput,
+): Promise<{ outcome: HeyReachEventOutcome; leadUuid: string | null }> {
+  const url = normalizeLinkedInUrl(input.profileUrl)?.url;
+  const lead = url ? await s.repo.findLeadByLinkedinUrl(url) : null;
+  if (!lead) return { outcome: "unknown_lead", leadUuid: null };
+  if (input.eventType === HEYREACH_EVENT_ACCEPTED) {
+    const row = await acceptLead(s, lead.id, eventTime(s, input.occurredAt));
+    return { outcome: row ? "accepted" : "duplicate", leadUuid: lead.id };
+  }
+  if (input.eventType === HEYREACH_EVENT_SENT && input.occurredAt !== null) {
+    const sentAt = eventTime(s, input.occurredAt);
+    const row = await s.repo.transitionOutreach(lead.id, s.mode, ["sent"], {
+      requestSentAt: sentAt,
+      pendingSince: sentAt,
+    });
+    if (row) await syncAirtable(s, [{ lead, row }]);
+    return { outcome: row ? "sent_refined" : "ignored", leadUuid: lead.id };
+  }
+  return { outcome: "ignored", leadUuid: lead.id };
+}
+
+/**
+ * One HeyReach webhook event: CONNECTION_REQUEST_ACCEPTED accepts the lead (once) and posts
+ * its alert in a separate step; CONNECTION_REQUEST_SENT refines `request_sent_at` of a sent
+ * row. Unknown profiles and other events change nothing.
+ */
+export async function handleHeyReachEvent(
+  s: OutreachServices,
+  steps: OutreachSteps,
+  input: HeyReachEventInput,
+): Promise<HeyReachEventResult> {
+  const applied = await steps.run("apply-event", () => applyHeyReachEvent(s, input));
+  const uuid = applied.leadUuid;
+  // A duplicate may be the retry of an accept whose alert never went out; the alert claim
+  // keeps it to one post.
+  const mayAlert = applied.outcome === "accepted" || applied.outcome === "duplicate";
+  if (!mayAlert || uuid === null) return { ...applied, alerted: false };
+  const alert = await steps.run(`alert-${uuid}`, () => alertAcceptance(s, uuid));
+  return { ...applied, alerted: alert.delivered };
+}

@@ -131,6 +131,11 @@ curl.exe -X POST http://localhost:8787/api/leads/<lead_id>/manual-email `
 
 ## 7. Deploy
 
+Apply every migration to the production database first (`pnpm db:migrate` with that
+`DATABASE_URL`). The LinkedIn outreach functions read the `linkedin_outreach` table, and
+the scout cron runs as soon as the app is registered in Inngest, so the Worker must not be
+deployed or registered before the migration has succeeded.
+
 ```powershell
 cd apps/worker
 npx wrangler secret put DATABASE_URL        # repeat for every secret in .env.example
@@ -144,3 +149,109 @@ dashboard and confirm `GET /api/health` shows `inngest.configured: true`.
 
 Rotate a key at the provider, then `npx wrangler secret put <NAME>` and redeploy. Secrets
 are never stored in git, logs, or `provider_responses.request_payload`.
+
+## 9. LinkedIn outreach
+
+Decision record: `docs/adr/0004-linkedin-outreach.md`. This is the only part of the system
+that contacts anyone, and it only sends a plain LinkedIn connection request: no note, no
+message, no InMail. HeyReach sends from your own LinkedIn account.
+
+### What it does
+
+- Every weekday at 09:00 New York it picks up to 20 leads and sends their requests at random
+  times between 09:00 and 13:00 New York, at least 3 minutes apart.
+- A lead is picked only when it is `ready_for_phase_2`, has a live LinkedIn profile, and has
+  no request yet.
+- Right before each request it reads that lead's `linkedin_status` in Airtable. Only
+  `linkedin_live` is sent. It also asks HeyReach whether you are already connected.
+- A check (the scout) runs every day at 08:00 and 16:00 New York. It looks for accepted
+  requests, posts each acceptance to Slack, and at 16:00 posts a short summary.
+
+### One-time setup
+
+0. **Database.** Apply the migration that adds the `linkedin_outreach` table before the
+   Worker is deployed or registered in Inngest (see section 7).
+1. **Airtable.** In the `Leads` table, create three fields with exactly these names:
+   - `li_request_status`: single select with the nine values in the table below.
+   - `li_request_sent_at`: date with time.
+   - `li_accepted_at`: date with time.
+
+   Only the outreach code writes these fields. The hygiene sync never touches them.
+2. **Worker secrets** (`npx wrangler secret put <NAME>` in `apps/worker`):
+   `HEYREACH_API_KEY`, `HEYREACH_CAMPAIGN_ID`, `HEYREACH_WEBHOOK_SECRET` (any long random
+   text you choose), `SLACK_WEBHOOK_URL`, and optionally `HEYREACH_TRIAL_ENDS_ON` (last trial
+   day, `YYYY-MM-DD`).
+3. **HeyReach webhooks.** In HeyReach, create two webhooks for the campaign "CFO Leads", one
+   for `CONNECTION_REQUEST_SENT` and one for `CONNECTION_REQUEST_ACCEPTED`. Both use this URL:
+
+   ```
+   https://<worker-url>/webhooks/heyreach?token=<HEYREACH_WEBHOOK_SECRET>
+   ```
+
+   Put the secret's value after `token=`. Treat the full URL like a password.
+4. **Start the campaign** in HeyReach on pilot day. Requests are only sent while the
+   campaign is running.
+
+### Dry run (safe, nothing is sent)
+
+```powershell
+pnpm outreach:dry-run -- --leads 5
+```
+
+It uses made-up leads and fixtures, needs no network, and prints the planned time and status
+of each lead after the day run and after the 16:00 check. It refuses to run in live mode.
+
+Outreach is live only when `LINKEDIN_OUTREACH_MODE=live` and `RUN_MODE=live` are both set.
+`wrangler.toml` keeps `LINKEDIN_OUTREACH_MODE = "dry_run"`, so going live needs a reviewed
+change and your OK for that step (5-lead pilot first, MARKEYE-150).
+
+### Pause everything
+
+Either one works:
+
+- Pause the campaign "CFO Leads" in HeyReach. The system sees it before the next request and
+  stops for the day.
+- Or in `apps/worker` run `npx wrangler secret put LINKEDIN_OUTREACH_PAUSED` and type `true`.
+  To resume, do the same and type `false`.
+
+### Stop one lead
+
+In Airtable, change the lead's `linkedin_status` from `linkedin_live` to anything else. This
+works even after the lead was scheduled for today. The lead gets `skipped_owner_hold` and is
+never sent, even if a later sync writes `linkedin_live` back. This is permanent: to undo it,
+a developer has to clear the hold in the database.
+
+### Requests you sent by hand
+
+If you already sent a request to a lead on LinkedIn, set its `li_request_status` in Airtable
+to `sent_manually`. The next check (08:00 or 16:00) takes it over: the system never sends that
+lead a request, and marks it `accepted` when the person connects. You do not have to catch
+every one: before each request the system also asks HeyReach whether you are already
+connected, and HeyReach reports an earlier invitation.
+
+### What `li_request_status` means
+
+| Value | Meaning |
+|---|---|
+| `not_sent` | No request yet. The lead can be picked on a later weekday. |
+| `scheduled` | Picked for today; the request goes out at the planned time. |
+| `sent` | The request was handed to HeyReach, which sends it within minutes. |
+| `sent_manually` | You (or an earlier invitation) already sent a request. We never send one. |
+| `already_connected` | You were already connected. Counts as accepted; no request sent. |
+| `accepted` | The person accepted. Posted to Slack once. |
+| `skipped_owner_hold` | You changed `linkedin_status` in Airtable. Never sent. |
+| `pending_expired` | No answer after 21 days. HeyReach withdraws the request. |
+| `failed` | HeyReach could not send it. The reason is in the database (`detail`). |
+
+### Slack
+
+Slack posts only happen in live mode: one message per accepted request, a summary at 16:00
+New York, and one note if the trial ends or HeyReach refuses the key. In dry run nothing is
+posted, even when `SLACK_WEBHOOK_URL` is set. If `SLACK_WEBHOOK_URL` is empty in live mode,
+the alerts only go to the Worker log.
+
+### When the HeyReach trial ends
+
+After `HEYREACH_TRIAL_ENDS_ON`, or as soon as HeyReach refuses the API key, sending and the
+checks stop and Slack gets one note. Acceptances after that are not tracked; check LinkedIn
+by hand. With a new key, a developer has to reset the `heyreach` row in `provider_health`.

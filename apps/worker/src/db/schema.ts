@@ -210,6 +210,43 @@ export const providerHealth = pgTable("provider_health", {
   updatedAt: updatedAt(),
 });
 
+/**
+ * LinkedIn outreach state (ADR 0004): one row per lead and mode, so dry-run rows never mix
+ * with live ones and the hygiene `leads` row and its Airtable sync stay untouched. `hold`
+ * is the owner's stop switch and only ever goes from false to true.
+ */
+export const linkedinOutreach = pgTable(
+  "linkedin_outreach",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    mode: text("mode").notNull(),
+    status: text("status").notNull().default("not_sent"),
+    hold: boolean("hold").notNull().default(false),
+    holdReason: text("hold_reason"),
+    planDay: text("plan_day"),
+    plannedFor: ts("planned_for"),
+    addAttemptedAt: ts("add_attempted_at"),
+    requestSentAt: ts("request_sent_at"),
+    /** When the row became sent or sent_manually; the 21-day expiry counts from here. */
+    pendingSince: ts("pending_since"),
+    acceptedAt: ts("accepted_at"),
+    alertedAt: ts("alerted_at"),
+    lastCheckedAt: ts("last_checked_at"),
+    detail: text("detail"),
+    airtableSyncStatus: text("airtable_sync_status").notNull().default("pending"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("linkedin_outreach_lead_mode_uq").on(t.leadId, t.mode),
+    index("linkedin_outreach_mode_status_idx").on(t.mode, t.status),
+    index("linkedin_outreach_mode_sent_idx").on(t.mode, t.requestSentAt),
+  ],
+);
+
 export type LeadRow = typeof leads.$inferSelect;
 export type NewLeadRow = typeof leads.$inferInsert;
 export type LinkedInResultRow = typeof linkedinResults.$inferSelect;
@@ -223,3 +260,5 @@ export type NewProviderResponseRow = typeof providerResponses.$inferInsert;
 export type CsvImportRow = typeof csvImports.$inferSelect;
 export type NewCsvImportRow = typeof csvImports.$inferInsert;
 export type ProviderHealthRow = typeof providerHealth.$inferSelect;
+export type LinkedinOutreachRow = typeof linkedinOutreach.$inferSelect;
+export type NewLinkedinOutreachRow = typeof linkedinOutreach.$inferInsert;

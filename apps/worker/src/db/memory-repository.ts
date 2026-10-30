@@ -1,4 +1,10 @@
-import type { CandidateDraft, ListLeadsQuery, NormalizedLead } from "@hygiene/shared";
+import type {
+  CandidateDraft,
+  ListLeadsQuery,
+  LiRequestStatus,
+  NormalizedLead,
+  OutreachMode,
+} from "@hygiene/shared";
 import {
   CSV_UPDATABLE_FIELDS,
   FINAL_VERIFICATION_STATUSES,
@@ -11,6 +17,8 @@ import {
   type LeadPatch,
   type NewAgentRun,
   type NewProviderResponse,
+  type OutreachListFilter,
+  type OutreachPatch,
   type PatternStat,
   type ProviderHealthUpdate,
   type Repository,
@@ -22,6 +30,7 @@ import type {
   EmailCandidateRow,
   LeadRow,
   LinkedInResultRow,
+  LinkedinOutreachRow,
   NewLinkedInResultRow,
   ProviderHealthRow,
   ProviderResponseRow,
@@ -40,6 +49,7 @@ export class MemoryRepository implements Repository {
   private readonly responses: ProviderResponseRow[] = [];
   private readonly health = new Map<string, ProviderHealthRow>();
   private readonly imports = new Map<string, CsvImportRow>();
+  private readonly outreach = new Map<string, LinkedinOutreachRow>();
   private seq = 0;
 
   constructor(private readonly now: () => Date = () => new Date()) {}
@@ -436,6 +446,169 @@ export class MemoryRepository implements Repository {
     };
     this.health.set(provider, row);
     return Promise.resolve({ ...row });
+  }
+
+  // ---- linkedin outreach ----
+
+  private findOutreach(leadUuid: string, mode: OutreachMode): LinkedinOutreachRow | undefined {
+    return [...this.outreach.values()].find((o) => o.leadId === leadUuid && o.mode === mode);
+  }
+
+  listOutreachEligibleLeads(mode: OutreachMode, limit: number): Promise<LeadRow[]> {
+    const rows = [...this.leads.values()]
+      .filter((l) => {
+        if (l.nextAction !== "ready_for_phase_2" || l.linkedinStatus !== "linkedin_live")
+          return false;
+        if (l.linkedinUrl === null || l.linkedinUrl.trim() === "") return false;
+        // Only leads already in Airtable: the owner's switch is read there before a send.
+        if (l.airtableSyncStatus !== "synced" || l.airtableRecordId === null) return false;
+        const o = this.findOutreach(l.id, mode);
+        return !o || (o.status === "not_sent" && !o.hold);
+      })
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.leadId < b.leadId ? -1 : a.leadId > b.leadId ? 1 : 0),
+      );
+    return Promise.resolve(rows.slice(0, limit).map((r) => ({ ...r })));
+  }
+
+  getOutreach(leadUuid: string, mode: OutreachMode): Promise<LinkedinOutreachRow | null> {
+    const row = this.findOutreach(leadUuid, mode);
+    return Promise.resolve(row ? { ...row } : null);
+  }
+
+  upsertOutreach(
+    leadUuid: string,
+    mode: OutreachMode,
+    patch: OutreachPatch,
+  ): Promise<LinkedinOutreachRow> {
+    if (!this.leads.has(leadUuid)) return Promise.reject(new NotFoundError("lead", leadUuid));
+    const existing = this.findOutreach(leadUuid, mode);
+    const { hold, ...rest } = patch;
+    if (existing) {
+      const updated: LinkedinOutreachRow = {
+        ...existing,
+        ...definedOnly(rest),
+        hold: existing.hold || hold === true,
+        updatedAt: this.stamp(),
+      };
+      this.outreach.set(existing.id, updated);
+      return Promise.resolve({ ...updated });
+    }
+    const at = this.stamp();
+    const row: LinkedinOutreachRow = {
+      id: this.id(),
+      leadId: leadUuid,
+      mode,
+      status: "not_sent",
+      hold: false,
+      holdReason: null,
+      planDay: null,
+      plannedFor: null,
+      addAttemptedAt: null,
+      requestSentAt: null,
+      pendingSince: null,
+      acceptedAt: null,
+      alertedAt: null,
+      lastCheckedAt: null,
+      detail: null,
+      airtableSyncStatus: "pending",
+      createdAt: at,
+      updatedAt: at,
+      ...definedOnly(rest),
+    };
+    row.hold = hold === true;
+    this.outreach.set(row.id, row);
+    return Promise.resolve({ ...row });
+  }
+
+  transitionOutreach(
+    leadUuid: string,
+    mode: OutreachMode,
+    from: readonly LiRequestStatus[],
+    patch: OutreachPatch,
+  ): Promise<LinkedinOutreachRow | null> {
+    const existing = this.findOutreach(leadUuid, mode);
+    if (!existing || !from.includes(existing.status as LiRequestStatus))
+      return Promise.resolve(null);
+    const { hold, ...rest } = patch;
+    const updated: LinkedinOutreachRow = {
+      ...existing,
+      ...definedOnly(rest),
+      hold: existing.hold || hold === true,
+      updatedAt: this.stamp(),
+    };
+    this.outreach.set(existing.id, updated);
+    return Promise.resolve({ ...updated });
+  }
+
+  claimOutreachAlert(
+    leadUuid: string,
+    mode: OutreachMode,
+    at: Date,
+  ): Promise<LinkedinOutreachRow | null> {
+    const existing = this.findOutreach(leadUuid, mode);
+    if (existing?.status !== "accepted" || existing.alertedAt !== null)
+      return Promise.resolve(null);
+    const updated: LinkedinOutreachRow = { ...existing, alertedAt: at, updatedAt: this.stamp() };
+    this.outreach.set(existing.id, updated);
+    return Promise.resolve({ ...updated });
+  }
+
+  listOutreachByStatus(
+    mode: OutreachMode,
+    statuses: readonly LiRequestStatus[],
+    limit: number,
+    filter: OutreachListFilter = {},
+  ): Promise<LinkedinOutreachRow[]> {
+    return Promise.resolve(
+      [...this.outreach.values()]
+        .filter(
+          (o) =>
+            o.mode === mode &&
+            statuses.includes(o.status as LiRequestStatus) &&
+            (filter.airtableSyncStatus === undefined ||
+              o.airtableSyncStatus === filter.airtableSyncStatus) &&
+            (!filter.unalerted || o.alertedAt === null),
+        )
+        .sort(
+          (a, b) =>
+            a.createdAt.getTime() - b.createdAt.getTime() ||
+            (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        )
+        .slice(0, limit)
+        .map((o) => ({ ...o })),
+    );
+  }
+
+  countOutreachSentSince(mode: OutreachMode, since: Date): Promise<number> {
+    return Promise.resolve(
+      [...this.outreach.values()].filter(
+        (o) => o.mode === mode && o.requestSentAt !== null && o.requestSentAt >= since,
+      ).length,
+    );
+  }
+
+  outreachStatusCounts(mode: OutreachMode): Promise<Partial<Record<LiRequestStatus, number>>> {
+    const counts: Partial<Record<LiRequestStatus, number>> = {};
+    for (const o of this.outreach.values()) {
+      if (o.mode !== mode) continue;
+      const s = o.status as LiRequestStatus;
+      counts[s] = (counts[s] ?? 0) + 1;
+    }
+    return Promise.resolve(counts);
+  }
+
+  findLeadByLinkedinUrl(url: string): Promise<LeadRow | null> {
+    const hit = [...this.leads.values()]
+      .filter((l) => l.linkedinUrl === url)
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.leadId < b.leadId ? -1 : a.leadId > b.leadId ? 1 : 0),
+      )[0];
+    return Promise.resolve(hit ? { ...hit } : null);
   }
 
   // ---- csv imports ----

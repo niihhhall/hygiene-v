@@ -17,6 +17,7 @@
     "hygiene:approve-email": "tsx scripts/approve-email.ts",
     "hygiene:linkedin-check": "tsx scripts/linkedin-check.ts",
     "hygiene:sample": "tsx scripts/hygiene-sample.ts",
+    "outreach:dry-run": "tsx scripts/outreach-dry-run.ts",
     "hygiene:patterns": "tsx scripts/hygiene-patterns.ts"
   },
   "dependencies": {

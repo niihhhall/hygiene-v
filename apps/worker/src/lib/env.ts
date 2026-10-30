@@ -1,4 +1,5 @@
 import {
+  OutreachModeSchema,
   RunModeSchema,
   VERIFIER_NAMES,
   VerifierNameSchema,
@@ -96,7 +97,80 @@ const RawEnvSchema = z.object({
 
   HYGIENE_CONCURRENCY: positiveInt(5),
   LINKEDIN_RESULT_TTL_DAYS: positiveInt(30),
+
+  /** LinkedIn outreach (ADR 0004). Live only when this and RUN_MODE are both live. */
+  LINKEDIN_OUTREACH_MODE: OutreachModeSchema.default("dry_run"),
+  /** Owner's pause switch: true stops every send. */
+  LINKEDIN_OUTREACH_PAUSED: flag,
+  /** Owner cap: at most 20 requests per day; env can lower it, never raise it. */
+  LINKEDIN_DAILY_LIMIT: z.coerce.number().int().min(1).max(20).default(20),
+  /** Local send window in LINKEDIN_SEND_TIMEZONE, `HH:MM-HH:MM`, start before end. */
+  LINKEDIN_SEND_WINDOW: z
+    .string()
+    .default("09:00-13:00")
+    .transform((s, ctx) => {
+      const window = parseSendWindow(s);
+      if (window === null) {
+        ctx.addIssue({ code: "custom", message: "must be HH:MM-HH:MM with start before end" });
+        return z.NEVER;
+      }
+      return window;
+    }),
+  LINKEDIN_SEND_TIMEZONE: z
+    .string()
+    .default("America/New_York")
+    .refine(isValidTimeZone, "must be an IANA time zone, e.g. America/New_York"),
+  HEYREACH_API_KEY: optionalSecret,
+  /** Shared secret in the HeyReach webhook URL (`?token=`); HeyReach documents no signing. */
+  HEYREACH_WEBHOOK_SECRET: optionalSecret,
+  HEYREACH_CAMPAIGN_ID: optionalSecret.refine(
+    (v) => v === undefined || /^\d+$/.test(v),
+    "must be digits only",
+  ),
+  /** Last day of the HeyReach trial (YYYY-MM-DD); sending and tracking stop after it. */
+  HEYREACH_TRIAL_ENDS_ON: optionalSecret.refine(
+    (v) => v === undefined || isIsoDate(v),
+    "must be a date as YYYY-MM-DD",
+  ),
+  /** Slack incoming webhook for acceptance alerts. Optional; never posted to outside live. */
+  SLACK_WEBHOOK_URL: optionalSecret.refine(
+    (v) => v === undefined || v.startsWith("https://"),
+    "must start with https://",
+  ),
 });
+
+export interface SendWindow {
+  start: string;
+  end: string;
+  startMinutes: number;
+  endMinutes: number;
+}
+
+/** Parses `HH:MM-HH:MM` (24-hour clock) with start strictly before end, else null. */
+export function parseSendWindow(value: string): SendWindow | null {
+  const m = /^\s*([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*$/.exec(value);
+  if (!m) return null;
+  const [, sh, sm, eh, em] = m;
+  const startMinutes = Number(sh) * 60 + Number(sm);
+  const endMinutes = Number(eh) * 60 + Number(em);
+  if (startMinutes >= endMinutes) return null;
+  return { start: `${sh}:${sm}`, end: `${eh}:${em}`, startMinutes, endMinutes };
+}
+
+function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
 
 type RawEnv = z.infer<typeof RawEnvSchema>;
 
@@ -113,6 +187,8 @@ export interface AppEnv extends Omit<RawEnv, "VERIFIER_CHAIN"> {
   /** Chain as requested, before dropping unconfigured verifiers. */
   VERIFIER_CHAIN_REQUESTED: VerifierName[];
   airtableEnabled: boolean;
+  /** True only when LINKEDIN_OUTREACH_MODE and RUN_MODE are both live (ADR 0004). */
+  outreachLive: boolean;
 }
 
 /** Parses and validates the environment. Throws EnvError listing every problem at once. */
@@ -166,6 +242,22 @@ export function parseEnv(source: Record<string, unknown>): AppEnv {
       problems.push("AIRTABLE_API_TOKEN and AIRTABLE_BASE_ID must be set together");
     }
   }
+  if (raw.LINKEDIN_OUTREACH_MODE === "live") {
+    if (raw.RUN_MODE !== "live") {
+      problems.push("RUN_MODE must be live when LINKEDIN_OUTREACH_MODE=live");
+    }
+    const required = [
+      "HEYREACH_API_KEY",
+      "HEYREACH_CAMPAIGN_ID",
+      "HEYREACH_WEBHOOK_SECRET",
+      "AIRTABLE_API_TOKEN",
+      "AIRTABLE_BASE_ID",
+      "DATABASE_URL",
+    ] as const;
+    for (const name of required)
+      if (raw[name] === undefined)
+        problems.push(`${name} is required when LINKEDIN_OUTREACH_MODE=live`);
+  }
   if (problems.length) throw new EnvError(problems);
 
   return {
@@ -173,6 +265,7 @@ export function parseEnv(source: Record<string, unknown>): AppEnv {
     VERIFIER_CHAIN: raw.RUN_MODE === "live" ? configured : raw.VERIFIER_CHAIN,
     VERIFIER_CHAIN_REQUESTED: raw.VERIFIER_CHAIN,
     airtableEnabled,
+    outreachLive: raw.LINKEDIN_OUTREACH_MODE === "live" && raw.RUN_MODE === "live",
   };
 }
 
@@ -191,6 +284,15 @@ export function configurationStatus(env: AppEnv) {
     },
     airtable: env.airtableEnabled,
     sentry: env.SENTRY_DSN !== undefined,
+    linkedinOutreach: {
+      mode: env.LINKEDIN_OUTREACH_MODE,
+      live: env.outreachLive,
+      heyreach: env.HEYREACH_API_KEY !== undefined,
+      campaign: env.HEYREACH_CAMPAIGN_ID !== undefined,
+      webhookSecret: env.HEYREACH_WEBHOOK_SECRET !== undefined,
+      slack: env.SLACK_WEBHOOK_URL !== undefined,
+      paused: env.LINKEDIN_OUTREACH_PAUSED,
+    },
     verifiers: Object.fromEntries(
       env.VERIFIER_CHAIN_REQUESTED.map((v) => [v, env[VERIFIER_KEY[v]] !== undefined]),
     ) as Record<VerifierName, boolean>,

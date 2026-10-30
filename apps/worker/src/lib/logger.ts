@@ -27,6 +27,8 @@ const SECRET_WORDS = new Set([
   "credential",
   "credentials",
   "apikey",
+  /** Slack incoming webhook URLs are bearer secrets. */
+  "webhook",
 ]);
 /** `key` alone is too broad (runKey, idempotencyKey); only these qualifiers make it secret. */
 const SECRET_KEY_QUALIFIERS = new Set([

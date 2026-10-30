@@ -5,6 +5,7 @@
 import { Inngest } from "inngest";
 import { z } from "zod";
 import type { AppEnv } from "../lib/env";
+import { HEYREACH_TRACKED_EVENTS } from "../services/heyreach.service";
 
 export const APP_ID = "hygiene-v";
 
@@ -12,6 +13,7 @@ export const EVENTS = {
   csvImportRequested: "leads/csv.import.requested",
   hygieneRequested: "leads/hygiene.requested",
   manualEmailSubmitted: "leads/manual-email.submitted",
+  heyreachWebhook: "linkedin/heyreach.webhook.received",
 } as const;
 
 export const CsvImportEventSchema = z.object({
@@ -31,10 +33,26 @@ export const ManualEmailEventSchema = z.object({
   candidateId: z.uuid(),
 });
 
+/** A HeyReach webhook delivery, reduced to what the scout needs (no names). */
+export const HeyReachWebhookEventSchema = z.object({
+  eventType: z.enum(HEYREACH_TRACKED_EVENTS),
+  /** Normalized `https://www.linkedin.com/in/<slug>`. */
+  profileUrl: z.string().min(1),
+  occurredAt: z.string().nullable(),
+});
+export type HeyReachWebhookEvent = z.infer<typeof HeyReachWebhookEventSchema>;
+
 /** Inngest dedupes identical event ids for 24 h, which makes double-submits harmless. */
 export const eventIds = {
   csvImport: (importId: string) => `csv-import:${importId}`,
   hygiene: (leadId: string, runKey: string) => `hygiene:${leadId}:${runKey}`,
+  /**
+   * HeyReach retries a delivery up to 5 times with the same body, so the same event, profile
+   * and time dedupe. The time is part of the id so a delivery without one never hides a
+   * later one that has it.
+   */
+  heyreachWebhook: (eventType: string, urlHash: string, occurredAt: string | null) =>
+    `heyreach:${eventType}:${urlHash}:${occurredAt ?? "no-time"}`,
 };
 
 export function createInngest(env: AppEnv): Inngest {
