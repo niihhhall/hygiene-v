@@ -133,12 +133,23 @@ Done on 2026-10-30:
   LINKEDIN_OUTREACH_PAUSED` with `true`.
 - 27 leads in Neon are ready_for_phase_2 and linkedin_live.
 
-1. Owner starts the "CFO Leads" campaign in HeyReach and adds Saturday and Sunday to its
-   schedule. Until then each send goes back to not_sent with `campaign_not_running` (safe).
-2. Right after: create the two HeyReach webhooks (RUNBOOK section 9).
-3. Pilot day 2026-10-30: up to 5 requests between 09:00 and 13:00 New York. Check LinkedIn
-   for warnings, Airtable and Slack. Stop at the first warning.
-4. If the pilot is clean, owner OK: `LINKEDIN_DAILY_LIMIT` secret back to 20.
+- Owner started the campaign; both HeyReach webhooks created and active.
+- **Sending is PAUSED** (`LINKEDIN_OUTREACH_PAUSED=true`). The owner had sent requests by
+  hand and did not remember to whom. HeyReach's API cannot list pending invites, so he
+  pasted LinkedIn's Sent invitations page (239 of 386). 11 leads matched and are now
+  `sent_manually` in Airtable, including 4 of the 5 first pilot picks. Owner rule now:
+  verify the list before every batch.
+- Verified next leads (not connected, not invited): rows 10, 11, 12, 13, 15, then 16, 17,
+  18, 20, 22. Waiting for the owner's OK to unpause.
+- MARKEYE-151 in progress: send to every linkedin_live lead, same-day refill of skipped
+  slots, Slack alert for every step plus Sentry warnings, `/api/alerts/test` false alarm,
+  rows 4 and 19 fixed in Neon.
+
+1. Owner OK on the verified list, then `"false" | npx wrangler secret put
+   LINKEDIN_OUTREACH_PAUSED` (in `apps/worker`).
+2. MARKEYE-151: PR, both bots, merge, deploy, alert test confirmed by the owner.
+3. LinkedIn check for rows 41 to 243 in batches of 40.
+4. Clean pilot and owner OK: `LINKEDIN_DAILY_LIMIT` secret back to 20.
 3. Older items waiting on the owner: Sentry test event, MARKEYE-95 Attio scope (then 96),
    MARKEYE-97 license, markeye-bot credentials, credit-gap decision for the remaining leads.
 

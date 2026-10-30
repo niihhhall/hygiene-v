@@ -52,9 +52,17 @@ Sending email, sequences, copywriting, reply classification, meeting booking.
 
 The one exception to "never contacts anyone", decided by the owner with the ban risk known.
 
-- Sends a plain LinkedIn connection request (no note, no message, no InMail) to leads that
-  are `ready_for_phase_2` with a live, verified LinkedIn profile. Owner's own LinkedIn
-  account (standard, not Premium).
+- Sends a plain LinkedIn connection request (no note, no message, no InMail) to **every lead
+  with a live, verified LinkedIn profile** (owner rule 2026-10-30, MARKEYE-151): email status,
+  manual_review and past "not interested" replies do not matter. All 243 leads, and every
+  future lead, get one request once their LinkedIn check marks them `linkedin_live`.
+  Owner's own LinkedIn account (standard, not Premium).
+- A skipped slot (already invited, already connected, held, failed) is refilled the same day
+  with the next eligible lead, so each day reaches its limit while leads and window remain.
+- Every step alerts in the owner's Slack channel: morning plan, each send, each failure,
+  any stop (LinkedIn limit or warning, HeyReach down, campaign not running, paused),
+  acceptances, daily summary. Stops and failures also go to Sentry. `/api/alerts/test`
+  fires a false alarm through Slack, Sentry, Inngest and Cloudflare to prove the chain.
 - **Inngest** on the existing **Cloudflare Worker** schedules and paces: at most 20 requests
   per day, every day including Saturday and Sunday (owner, 2026-10-30, flag
   `LINKEDIN_SEND_WEEKENDS`), inside a set time window, with random gaps. **HeyReach** (14-day free
@@ -77,8 +85,12 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
   `already_connected` (counted as accepted, no request). If HeyReach reports the person was
   already invited, mark `sent_manually` (not an error). The owner can also set `sent_manually`
   in Airtable after checking LinkedIn's Sent invitations page. The scout keeps checking
-  `sent_manually` leads and marks them `accepted` when they connect. No separate up-front
-  read-only sweep (owner decision).
+  `sent_manually` leads and marks them `accepted` when they connect.
+- **Before a batch goes out, verify the list (owner rule 2026-10-30).** HeyReach's API only
+  knows connections, not pending invites. So the owner pastes his LinkedIn Sent invitations
+  page, names are matched against all leads, matches are set `sent_manually` in Airtable,
+  and the owner approves the verified next leads before sending is unpaused. On
+  2026-10-30, 11 matches were found (4 of the 5 first pilot picks).
 - Airtable `li_request_status` values: not_sent, scheduled, sent, sent_manually,
   already_connected, accepted, skipped_owner_hold, pending_expired, failed.
 - HeyReach campaign "CFO Leads" (id in `HEYREACH_CAMPAIGN_ID`): one step, plain connection
