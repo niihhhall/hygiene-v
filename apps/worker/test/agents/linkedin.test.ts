@@ -77,7 +77,15 @@ describe("lookupLinkedInProfile", () => {
   });
 
   it("waits past the ~60 s synchronous window instead of timing out", async () => {
-    vi.useFakeTimers();
+    // setImmediate stays real so the test can yield to work that fake timers do not drive
+    // (e.g. Web Crypto hashing before fetch); on a slow CI runner it can take many ticks.
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
+    });
+    const realTick = () =>
+      new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
     try {
       // Like real fetch: answers after 75 s unless the client aborts first.
       const f = vi.fn<typeof fetch>(
@@ -96,8 +104,16 @@ describe("lookupLinkedInProfile", () => {
       void lookupLinkedInProfile(URL_, cfg, liveCtx(f)).then((r) => {
         result = r;
       });
-      // Advance in small steps so the async setup before fetch() runs between ticks.
-      for (let s = 0; s < 120 && !result; s++) await vi.advanceTimersByTimeAsync(1000);
+      // Fake time only moves once fetch() is in flight, so a slow setup cannot eat the
+      // 120 s budget. The step cap keeps a real hang from looping forever.
+      let advanced = 0;
+      for (let step = 0; step < 100_000 && !result && advanced < 120; step++) {
+        await realTick();
+        if (f.mock.calls.length > 0) {
+          await vi.advanceTimersByTimeAsync(1000);
+          advanced++;
+        }
+      }
       expect(result).toMatchObject({ kind: "records" });
       expect(f).toHaveBeenCalledTimes(1);
     } finally {
