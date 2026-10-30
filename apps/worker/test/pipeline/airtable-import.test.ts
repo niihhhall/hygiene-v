@@ -18,7 +18,11 @@ import { normalizedLead } from "../helpers/fixtures";
 const cfg = { apiToken: "t", baseId: "appTest", table: "Leads" };
 const URL1 = "https://www.linkedin.com/in/fixture-owner-1";
 
-const row = (over: Partial<OwnerChangedRow> & { fields?: Partial<OwnerChangedRow["fields"]> }) => ({
+const row = (over: {
+  recordId?: string;
+  leadId?: string | null;
+  fields?: Partial<OwnerChangedRow["fields"]>;
+}): OwnerChangedRow => ({
   recordId: over.recordId ?? "rec1",
   leadId: over.leadId === undefined ? "L-1" : over.leadId,
   fields: {
