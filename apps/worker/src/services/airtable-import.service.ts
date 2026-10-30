@@ -176,7 +176,8 @@ export async function ownerChangedStatus(
   ctx: CallContext,
 ): Promise<boolean> {
   const safeId = recordId.replace(/[^A-Za-z0-9]/g, "");
-  const formula = `AND(RECORD_ID() = '${safeId}', IS_AFTER(LAST_MODIFIED_TIME({linkedin_status}), DATEADD({last_synced_at}, ${String(OWN_WRITE_GRACE_SECONDS)}, 'seconds')))`;
+  // A row we never wrote (blank last_synced_at) counts as the owner's, like the import filter.
+  const formula = `AND(RECORD_ID() = '${safeId}', OR({last_synced_at} = BLANK(), IS_AFTER(LAST_MODIFIED_TIME({linkedin_status}), DATEADD({last_synced_at}, ${String(OWN_WRITE_GRACE_SECONDS)}, 'seconds'))))`;
   const q = new URLSearchParams({ filterByFormula: formula, pageSize: "1" });
   q.append("fields[]", "lead_id");
   const res = await callProvider(ctx, {

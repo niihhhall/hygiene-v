@@ -131,6 +131,10 @@ export async function verifyOneLinkedIn(
   // The stored result carries the match decision: a profile of another person is never
   // stored as live, so no later run can reuse it as a match.
   await storeResult(s, lead.id, c, d.status);
+  // The owner's new link may have arrived between the guarded update and the insert: the
+  // stored answer is then about the old profile, so it is dropped.
+  const after = await s.repo.getLeadById(lead.id);
+  if (after?.linkedinUrl !== updated.linkedinUrl) await s.repo.clearLinkedInResults(lead.id);
   const airtable = await syncOne(s, updated.leadId, airtableCfg);
   return { leadId: lead.leadId, outcome: d.outcome, status: d.status, airtable };
 }
@@ -208,8 +212,11 @@ async function syncOne(
   try {
     if (cfg && (await hasOwnerEdit(s, cfg, lead))) {
       // Out of every sweep's retry set, so no batch write can overwrite his edit before the
-      // import (every 30 minutes) has copied it.
-      await s.repo.updateLead(lead.id, { airtableSyncStatus: "owner_edit" });
+      // import (every 30 minutes) has copied it. Only if nothing synced the row meanwhile:
+      // a finished import must win, or the lead would stay blocked.
+      const now = await s.repo.getLeadById(lead.id);
+      if (now?.airtableSyncStatus === lead.airtableSyncStatus)
+        await s.repo.updateLead(lead.id, { airtableSyncStatus: "owner_edit" });
       return "skipped";
     }
     const r = await review.syncLead(leadId, { ...s.ctx, leadId: lead.id });
