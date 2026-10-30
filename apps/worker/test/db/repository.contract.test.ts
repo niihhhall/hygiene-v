@@ -128,6 +128,27 @@ describe.each(implementations)("%s", (_name, impl) => {
       ).toBeNull();
     });
 
+    it("updates only while link, name, company and status are unchanged", async () => {
+      const { lead } = await repo.upsertLead(
+        normalizedLead({ lead_id: "U-1", linkedin_url: "https://www.linkedin.com/in/u-one" }),
+      );
+      const expected = {
+        linkedinUrl: lead.linkedinUrl,
+        fullName: lead.fullName,
+        companyName: lead.companyName,
+        linkedinStatus: lead.linkedinStatus,
+      };
+      const won = await repo.updateLeadIfUnchanged(lead.id, expected, {
+        linkedinStatus: "linkedin_live",
+      });
+      expect(won?.linkedinStatus).toBe("linkedin_live");
+      // Status moved on, so the same expectation no longer matches.
+      expect(
+        await repo.updateLeadIfUnchanged(lead.id, expected, { linkedinStatus: "linkedin_unknown" }),
+      ).toBeNull();
+      expect((await repo.getLeadById(lead.id))?.linkedinStatus).toBe("linkedin_live");
+    });
+
     it("appends to the Airtable change log and lists it newest first", async () => {
       const { lead } = await repo.upsertLead(normalizedLead({ lead_id: "G-1" }));
       await repo.insertAirtableChanges([
