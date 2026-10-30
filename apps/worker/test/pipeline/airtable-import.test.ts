@@ -70,6 +70,29 @@ describe("planOwnerEdit", () => {
     expect(p.patch).toMatchObject({ linkedinUrl: URL1, linkedinStatus: "linkedin_live" });
   });
 
+  it("checks a new link again when the lead was already live (unchanged status is not approval)", () => {
+    const p = planOwnerEdit(
+      {
+        ...leadView,
+        linkedinUrl: "https://www.linkedin.com/in/old-link",
+        linkedinStatus: "linkedin_live",
+      },
+      row({ fields: { linkedin_url: URL1, linkedin_status: "linkedin_live" } }),
+    );
+    expect(p.patch).toMatchObject({
+      linkedinUrl: URL1,
+      linkedinStatus: "present_needs_existence_check",
+    });
+  });
+
+  it("updates the middle name with the full name, also clearing it", () => {
+    const p = planOwnerEdit(
+      { ...leadView, fullName: "Jane Ann Doe" },
+      row({ fields: { full_name: "Jane Doe" } }),
+    );
+    expect(p.patch).toMatchObject({ firstName: "Jane", middleName: null, lastName: "Doe" });
+  });
+
   it("keeps the old value for a link that is not a profile, and says so", () => {
     const p = planOwnerEdit(leadView, row({ fields: { linkedin_url: "https://example.com/x" } }));
     expect(p.patch).toEqual({});
@@ -130,7 +153,11 @@ describe("runAirtableImport", () => {
   const review: ReviewSink = {
     syncLead: (leadId) => {
       synced.push(leadId);
-      return Promise.resolve({ status: "synced", recordId: "rec" });
+      // Real upserts answer with the row's own record id; the created test row is recNew.
+      return Promise.resolve({
+        status: "synced",
+        recordId: leadId === "AT-recNew" ? "recNew" : "rec1",
+      });
     },
   };
   const airtable = (records: unknown[]): FixtureResponder => ({
@@ -222,6 +249,66 @@ describe("runAirtableImport", () => {
     });
     expect(patched).toEqual([{ recordId: "recNew", leadId: "AT-recNew" }]);
     expect(synced).toEqual(["AT-recNew"]);
+  });
+
+  it("finishes a half-done create on the next run instead of calling it a duplicate", async () => {
+    const records = [
+      {
+        id: "recNew",
+        fields: { full_name: "New Person", company_name: "Firm", linkedin_url: URL1 },
+      },
+    ];
+    let fail = true;
+    const flaky: FixtureResponder = {
+      respond(provider, endpoint, payload) {
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/owner-changes")
+          return { status: 200, body: { records } };
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/set-lead-id") {
+          if (fail) return { status: 422, body: {} };
+          patched.push(payload);
+          return { status: 200, body: { records: [] } };
+        }
+        return dryRunFixtures.respond(provider, endpoint, payload);
+      },
+    };
+    const s = buildServices(parseEnv({ RUN_MODE: "test" }), repo, noopLogger, {
+      clock,
+      fixtures: flaky,
+      review,
+    });
+    await expect(
+      runAirtableImport(s, cfg, inlineSteps, () => Promise.resolve(true)),
+    ).rejects.toThrow();
+    fail = false;
+    const second = await runAirtableImport(s, cfg, inlineSteps, () => Promise.resolve(true));
+    expect(second.counts.duplicates).toBe(0);
+    expect(patched).toEqual([{ recordId: "recNew", leadId: "AT-recNew" }]);
+    expect(synced).toEqual(["AT-recNew"]);
+  });
+
+  it("does not sync back a row the owner edited again during the run", async () => {
+    let reads = 0;
+    const moving: FixtureResponder = {
+      respond(provider, endpoint, payload) {
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/owner-changes") {
+          reads++;
+          const company = reads === 1 ? "Acme Ledger" : "Acme Ledger CPA";
+          return {
+            status: 200,
+            body: { records: [{ id: "rec1", fields: { lead_id: "L-1", company_name: company } }] },
+          };
+        }
+        return dryRunFixtures.respond(provider, endpoint, payload);
+      },
+    };
+    const s = buildServices(parseEnv({ RUN_MODE: "test" }), repo, noopLogger, {
+      clock,
+      fixtures: moving,
+      review,
+    });
+    const summary = await runAirtableImport(s, cfg, inlineSteps, () => Promise.resolve(true));
+    expect(summary).toMatchObject({ deferred: 1, synced: [] });
+    expect(synced).toEqual([]);
   });
 
   it("refuses a duplicate new row and notes it only once", async () => {

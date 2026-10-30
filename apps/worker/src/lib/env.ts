@@ -126,7 +126,11 @@ const RawEnvSchema = z.object({
    * Leads whose LinkedIn is checked each send day, two hours before the window (MARKEYE-152).
    * 0 turns the daily check off. At most 50 a day (about 50 Bright Data credits).
    */
-  LINKEDIN_VERIFY_DAILY: z.coerce.number().int().min(0).max(50).default(20),
+  LINKEDIN_VERIFY_DAILY: z.preprocess(
+    // An empty setting means "not set" (default 20), never 0 = off.
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(0).max(50).default(20),
+  ),
   HEYREACH_API_KEY: optionalSecret,
   /** Shared secret in the HeyReach webhook URL (`?token=`); HeyReach documents no signing. */
   HEYREACH_WEBHOOK_SECRET: optionalSecret,

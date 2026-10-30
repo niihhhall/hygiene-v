@@ -37,6 +37,7 @@ export interface OwnerEditPlan {
   patch: {
     fullName?: string;
     firstName?: string | null;
+    middleName?: string | null;
     lastName?: string | null;
     jobTitle?: string;
     companyName?: string;
@@ -68,6 +69,7 @@ export function planOwnerEdit(lead: ImportLeadView, row: OwnerChangedRow): Owner
     });
     plan.patch.fullName = name;
     plan.patch.firstName = parts.first;
+    plan.patch.middleName = parts.middle;
     plan.patch.lastName = parts.last;
     change("full_name", lead.fullName, name);
   }
@@ -105,8 +107,11 @@ export function planOwnerEdit(lead: ImportLeadView, row: OwnerChangedRow): Owner
       change("linkedin_url", lead.linkedinUrl, url);
     }
   }
+  // Airtable returns every watched value, changed or not, so `linkedin_live` only counts as
+  // the owner's approval of a new link when he changed the status too (it differs from Neon).
+  const approvedNewLink = status === "linkedin_live" && lead.linkedinStatus !== "linkedin_live";
   const nextStatus: LinkedInStatus | null = urlChanged
-    ? status === "linkedin_live"
+    ? approvedNewLink
       ? "linkedin_live"
       : "present_needs_existence_check"
     : status;

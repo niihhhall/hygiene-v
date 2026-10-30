@@ -5,17 +5,21 @@
  *   2. for an existing lead, copy the owner's values into Neon (rules in airtable-import.agent);
  *   3. for a row the owner added, create the lead unless it duplicates one, then write our
  *      lead id into that row so later syncs update it instead of adding a second row;
- *   4. log every change in `airtable_changes`;
- *   5. sync those leads back to Airtable (refreshes `last_synced_at`, so a row is read once);
+ *   4. log every change in `airtable_changes` (written before the change, so a failure can
+ *      repeat a log line but never lose one);
+ *   5. read the rows again and sync back only those the owner did not touch meanwhile
+ *      (refreshes `last_synced_at`, so a row is read once; a newer edit waits for next run);
  *   6. one Slack line when something happened.
  */
 import {
+  airtableLeadId,
   importSummaryMessage,
   planNewRow,
   planOwnerEdit,
   type ImportCounts,
 } from "../agents/airtable-import.agent";
 import type { NewAirtableChange } from "../db/repository";
+import type { LeadRow } from "../db/schema";
 import type { AirtableConfig } from "../services/airtable.service";
 import {
   fetchOwnerChangedRows,
@@ -30,77 +34,93 @@ export interface AirtableImportSummary {
   counts: ImportCounts;
   /** Lead ids synced back to Airtable. */
   synced: string[];
+  /** Rows the owner edited again while this run worked; picked up next run. */
+  deferred: number;
   slackDelivered: boolean;
 }
 
-/** One-time notices (duplicate row, missing details) are logged once per Airtable record. */
-const ONCE_ACTIONS = new Set(["duplicate", "needs_details"]);
-const LOG_LOOKBACK = 1000;
-
-async function applyRow(
-  s: HygieneServices,
-  cfg: AirtableConfig,
-  row: OwnerChangedRow,
-  noticed: Set<string>,
-): Promise<{
-  log: NewAirtableChange[];
+interface Applied {
+  recordId: string;
   syncLeadId: string | null;
   kind: keyof ImportCounts | null;
-}> {
-  const lead = row.leadId ? await s.repo.getLeadByLeadId(row.leadId) : null;
+}
 
-  if (lead) {
-    const plan = planOwnerEdit(lead, row);
-    const log: NewAirtableChange[] = plan.changes.map((c) => ({
+async function applyEdit(
+  s: HygieneServices,
+  lead: LeadRow,
+  row: OwnerChangedRow,
+): Promise<Applied> {
+  const plan = planOwnerEdit(lead, row);
+  const log: NewAirtableChange[] = [
+    ...plan.changes.map((c) => ({
       leadId: lead.id,
       airtableRecordId: row.recordId,
-      action: "updated",
+      action: "updated" as const,
       field: c.field,
       oldValue: c.oldValue,
       newValue: c.newValue,
-    }));
-    for (const i of plan.invalid)
-      log.push({
-        leadId: lead.id,
-        airtableRecordId: row.recordId,
-        action: "invalid",
-        field: i.field,
-        oldValue: null,
-        newValue: i.value,
-      });
-    const notes = plan.invalid.map(
-      (i) => `airtable: ${i.field} value not usable, kept the old one`,
-    );
-    if (plan.changes.length || notes.length)
-      await s.repo.updateLead(lead.id, {
-        ...plan.patch,
-        ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
-      });
-    // Synced even without a change: refreshes last_synced_at so the row is not read again.
-    return {
-      log,
-      syncLeadId: lead.leadId,
-      kind: plan.changes.length ? "updated" : plan.invalid.length ? "invalid" : null,
-    };
-  }
+    })),
+    ...plan.invalid.map((i) => ({
+      leadId: lead.id,
+      airtableRecordId: row.recordId,
+      action: "invalid" as const,
+      field: i.field,
+      oldValue: null,
+      newValue: i.value,
+    })),
+  ];
+  await s.repo.insertAirtableChanges(log);
+  const notes = plan.invalid.map((i) => `airtable: ${i.field} value not usable, kept the old one`);
+  if (plan.changes.length || notes.length)
+    await s.repo.updateLead(lead.id, {
+      ...plan.patch,
+      ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
+    });
+  // Synced even without a change: refreshes last_synced_at so the row is not read again.
+  return {
+    recordId: row.recordId,
+    syncLeadId: lead.leadId,
+    kind: plan.changes.length ? "updated" : plan.invalid.length ? "invalid" : null,
+  };
+}
+
+/** A lead created from this row earlier (its lead id never reached Airtable): finish it. */
+async function finishCreated(
+  s: HygieneServices,
+  cfg: AirtableConfig,
+  lead: LeadRow,
+  row: OwnerChangedRow,
+): Promise<Applied> {
+  await setAirtableLeadId(cfg, row.recordId, lead.leadId, s.ctx);
+  if (lead.airtableRecordId !== row.recordId)
+    await s.repo.updateLead(lead.id, { airtableRecordId: row.recordId });
+  return { recordId: row.recordId, syncLeadId: lead.leadId, kind: null };
+}
+
+async function applyNewRow(
+  s: HygieneServices,
+  cfg: AirtableConfig,
+  row: OwnerChangedRow,
+): Promise<Applied> {
+  const none: Applied = { recordId: row.recordId, syncLeadId: null, kind: null };
+  // A retry after a half-done create must not see its own lead as a duplicate.
+  const own = await s.repo.getLeadByLeadId(airtableLeadId(row.recordId));
+  if (own) return finishCreated(s, cfg, own, row);
 
   const plan = planNewRow(row);
   if (plan.kind === "needs_details") {
-    if (noticed.has(row.recordId)) return { log: [], syncLeadId: null, kind: null };
-    return {
-      log: [
-        {
-          leadId: null,
-          airtableRecordId: row.recordId,
-          action: "needs_details",
-          field: null,
-          oldValue: null,
-          newValue: plan.missing.join(", "),
-        },
-      ],
-      syncLeadId: null,
-      kind: "needsDetails",
-    };
+    if (await s.repo.hasAirtableChange(row.recordId, "needs_details")) return none;
+    await s.repo.insertAirtableChanges([
+      {
+        leadId: null,
+        airtableRecordId: row.recordId,
+        action: "needs_details",
+        field: null,
+        oldValue: null,
+        newValue: plan.missing.join(", "),
+      },
+    ]);
+    return { ...none, kind: "needsDetails" };
   }
   const twin = await s.repo.findDuplicateLead({
     linkedinUrl: plan.lead.linkedin_url,
@@ -108,41 +128,37 @@ async function applyRow(
     companyName: plan.lead.company_name,
   });
   if (twin) {
-    if (noticed.has(row.recordId)) return { log: [], syncLeadId: null, kind: null };
-    return {
-      log: [
-        {
-          leadId: twin.id,
-          airtableRecordId: row.recordId,
-          action: "duplicate",
-          field: null,
-          oldValue: null,
-          newValue: twin.leadId,
-        },
-      ],
-      syncLeadId: null,
-      kind: "duplicates",
-    };
-  }
-  const { lead: created } = await s.repo.upsertLead(plan.lead);
-  // Our id in the owner's row first: the sync upserts on lead_id and must hit this row.
-  await setAirtableLeadId(cfg, row.recordId, created.leadId, s.ctx);
-  await s.repo.updateLead(created.id, { airtableRecordId: row.recordId });
-  return {
-    log: [
+    if (await s.repo.hasAirtableChange(row.recordId, "duplicate")) return none;
+    await s.repo.insertAirtableChanges([
       {
-        leadId: created.id,
+        leadId: twin.id,
         airtableRecordId: row.recordId,
-        action: "created",
+        action: "duplicate",
         field: null,
         oldValue: null,
-        newValue: plan.missing.length ? `missing: ${plan.missing.join(", ")}` : null,
+        newValue: twin.leadId,
       },
-    ],
-    syncLeadId: created.leadId,
-    kind: "created",
-  };
+    ]);
+    return { ...none, kind: "duplicates" };
+  }
+  const { lead: created } = await s.repo.upsertLead(plan.lead);
+  await s.repo.insertAirtableChanges([
+    {
+      leadId: created.id,
+      airtableRecordId: row.recordId,
+      action: "created",
+      field: null,
+      oldValue: null,
+      newValue: plan.missing.length ? `missing: ${plan.missing.join(", ")}` : null,
+    },
+  ]);
+  // Our id in the owner's row first: the sync upserts on lead_id and must hit this row.
+  await finishCreated(s, cfg, created, row);
+  return { recordId: row.recordId, syncLeadId: created.leadId, kind: "created" };
 }
+
+const sameFields = (a: OwnerChangedRow["fields"], b: OwnerChangedRow["fields"]) =>
+  (Object.keys(a) as (keyof typeof a)[]).every((k) => a[k] === b[k]);
 
 export async function runAirtableImport(
   s: HygieneServices,
@@ -158,44 +174,54 @@ export async function runAirtableImport(
     needsDetails: 0,
     invalid: 0,
   };
-  if (!rows.length) return { rows: 0, counts, synced: [], slackDelivered: false };
+  if (!rows.length) return { rows: 0, counts, synced: [], deferred: 0, slackDelivered: false };
 
   const applied = await steps.run("apply", async () => {
-    const recent = await s.repo.listAirtableChanges(LOG_LOOKBACK);
-    const noticed = new Set(
-      recent.filter((c) => ONCE_ACTIONS.has(c.action)).map((c) => c.airtableRecordId),
-    );
-    const out: { syncLeadId: string | null; kind: keyof ImportCounts | null }[] = [];
+    const out: Applied[] = [];
     for (const row of rows) {
-      const r = await applyRow(s, cfg, row, noticed);
-      await s.repo.insertAirtableChanges(r.log);
-      out.push({ syncLeadId: r.syncLeadId, kind: r.kind });
+      const lead = row.leadId ? await s.repo.getLeadByLeadId(row.leadId) : null;
+      out.push(lead ? await applyEdit(s, lead, row) : await applyNewRow(s, cfg, row));
     }
     return out;
   });
   for (const a of applied) if (a.kind) counts[a.kind]++;
 
-  const toSync = [...new Set(applied.map((a) => a.syncLeadId).filter((x): x is string => !!x))];
-  const synced = await steps.run("sync-back", async () => {
+  const { synced, deferred } = await steps.run("sync-back", async () => {
     const review = s.review;
-    if (!review) return [];
+    if (!review) return { synced: [] as string[], deferred: 0 };
+    // Read again: an owner edit made while this run worked must not be overwritten.
+    const now = new Map((await fetchOwnerChangedRows(cfg, s.ctx)).map((r) => [r.recordId, r]));
+    const before = new Map(rows.map((r) => [r.recordId, r]));
     const done: string[] = [];
-    for (const leadId of toSync) {
-      const lead = await s.repo.getLeadByLeadId(leadId);
+    let waited = 0;
+    for (const a of applied) {
+      if (!a.syncLeadId) continue;
+      const was = before.get(a.recordId);
+      const fresh = now.get(a.recordId);
+      if (was && fresh && !sameFields(was.fields, fresh.fields)) {
+        waited++;
+        continue;
+      }
+      const lead = await s.repo.getLeadByLeadId(a.syncLeadId);
       if (!lead) continue;
       const r = await review
-        .syncLead(leadId, { ...s.ctx, leadId: lead.id })
+        .syncLead(a.syncLeadId, { ...s.ctx, leadId: lead.id })
         .catch(() => ({ status: "failed" as const, recordId: null }));
       await s.repo.updateLead(lead.id, {
         airtableSyncStatus: r.status,
-        ...(r.status === "synced" ? { lastSyncedAt: new Date(s.clock.now()) } : {}),
+        ...(r.status === "synced"
+          ? {
+              lastSyncedAt: new Date(s.clock.now()),
+              airtableRecordId: r.recordId ?? lead.airtableRecordId,
+            }
+          : {}),
       });
-      if (r.status === "synced") done.push(leadId);
+      if (r.status === "synced") done.push(a.syncLeadId);
     }
-    return done;
+    return { synced: done, deferred: waited };
   });
 
   const text = importSummaryMessage(counts, s.mode === "live");
   const slackDelivered = text ? await steps.run("notify", () => notify(text)) : false;
-  return { rows: rows.length, counts, synced, slackDelivered };
+  return { rows: rows.length, counts, synced, deferred, slackDelivered };
 }

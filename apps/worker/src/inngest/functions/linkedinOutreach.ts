@@ -20,7 +20,6 @@ import type { OutreachServices } from "../../pipeline/outreach-services";
 import { EVENTS, HeyReachWebhookEventSchema } from "../client";
 import { runLinkedInVerifyDay } from "../../pipeline/linkedin-verify";
 import type { HygieneServices } from "../../pipeline/services";
-import { postSlack } from "../../services/slack.service";
 import { inngestSteps, reportFunctionFailure } from "./leadHygieneWorkflow";
 
 interface OutreachStepTools {
@@ -89,7 +88,8 @@ export function verifyCron(env: AppEnv): string {
 export function createLinkedinVerifyDay(
   inngest: Inngest,
   env: AppEnv,
-  services: () => { hygiene: HygieneServices; outreach: OutreachServices },
+  services: () => HygieneServices,
+  notify: (text: string) => Promise<boolean>,
 ) {
   return inngest.createFunction(
     {
@@ -101,17 +101,16 @@ export function createLinkedinVerifyDay(
       onFailure: reportFunctionFailure("linkedin-verify-day", env.RUN_MODE),
     },
     async ({ step }) => {
-      const { hygiene, outreach } = services();
+      // Checked before services are built, so "off" never fails on a missing database.
       if (env.LINKEDIN_VERIFY_DAILY === 0) return { skipped: "LINKEDIN_VERIFY_DAILY is 0" };
+      const hygiene = services();
       const date = await step.run("today", () =>
         Promise.resolve(zonedParts(hygiene.clock.now(), env.LINKEDIN_SEND_TIMEZONE).date),
       );
       return runLinkedInVerifyDay(hygiene, inngestSteps(step), {
         limit: env.LINKEDIN_VERIFY_DAILY,
         date,
-        notify: async (text) =>
-          (await postSlack(outreach.slack, text, outreach.ctx, { kind: "verify", leadId: null }))
-            .delivered,
+        notify,
       });
     },
   );

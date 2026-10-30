@@ -125,6 +125,24 @@ describe("runLinkedInVerifyDay", () => {
     expect(await status("T-01")).toBe("linkedin_unknown");
   });
 
+  it("does not apply an answer when the owner changed the link while Bright Data worked", async () => {
+    const lead = await repo.getLeadByLeadId("T-01");
+    const moving: FixtureResponder = {
+      respond(provider, endpoint, payload) {
+        if (provider === "brightdata" && endpoint === "/datasets/v3/scrape" && lead)
+          void repo.updateLead(lead.id, { linkedinUrl: "https://www.linkedin.com/in/fixture-new" });
+        return brightData({ 1: live("Test Lead1", "Example Firm 1") }).respond(
+          provider,
+          endpoint,
+          payload,
+        );
+      },
+    };
+    const summary = await run(moving, 1);
+    expect(summary.results[0]).toMatchObject({ leadId: "T-01", outcome: "retry" });
+    expect(await status("T-01")).toBe("present_needs_existence_check");
+  });
+
   it("marks a lead whose Airtable write failed so it is not sent before it syncs", async () => {
     const failing: ReviewSink = {
       syncLead: () => Promise.reject(new Error("airtable down")),

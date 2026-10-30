@@ -24,6 +24,9 @@ import { lookupLinkedInProfile } from "../services/brightdata.service";
 import { mergeNotes, type StepRunner } from "./lead-hygiene";
 import type { HygieneServices } from "./services";
 
+/** An unreadable answer older than this no longer counts as the first failed try. */
+export const RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 export interface VerifyLeadResult {
   leadId: string;
   outcome: VerifyOutcome;
@@ -62,10 +65,26 @@ export async function verifyOneLinkedIn(
   const bd = s.brightdata;
   if (!bd) return { leadId: lead.leadId, outcome: "retry", status: null };
 
-  const failedBefore = (await s.repo.latestLinkedInResult(lead.id)) !== null;
+  // Only a recent unreadable answer counts as "failed before": an old success for an earlier
+  // link (the owner may have changed it) must not skip the retry for the new one.
+  const latest = await s.repo.latestLinkedInResult(lead.id);
+  const failedBefore =
+    latest !== null &&
+    (latest.status === "linkedin_unknown" || latest.status === "linkedin_error") &&
+    s.clock.now() - latest.checkedAt.getTime() < RETRY_WINDOW_MS;
   const ctx: CallContext = { ...s.ctx, leadId: lead.id };
-  const lookup = await lookupLinkedInProfile(url, bd, ctx);
+  // Always a fresh read: a cached login wall or error must not decide a retry.
+  const lookup = await lookupLinkedInProfile(url, bd, ctx, { force: true });
   const c = classifyLinkedIn(lookup);
+  // The owner may have changed the link or name while Bright Data worked: then this answer
+  // is about another profile, so it is stored for the record but not applied.
+  const now = await s.repo.getLeadById(lead.id);
+  const stale =
+    !now ||
+    normalizeLinkedInUrl(now.linkedinUrl)?.url !== url ||
+    now.fullName !== lead.fullName ||
+    now.companyName !== lead.companyName ||
+    now.linkedinStatus !== "present_needs_existence_check";
   await s.repo.insertLinkedInResult({
     leadId: lead.id,
     provider: s.mode === "live" ? "brightdata" : "brightdata:dry_run",
@@ -80,6 +99,7 @@ export async function verifyOneLinkedIn(
     rawResponse: c.raw ?? null,
     checkedAt: new Date(s.clock.now()),
   });
+  if (stale) return { leadId: lead.leadId, outcome: "retry", status: null };
   const match = c.profile ? matchProfile(lead, c.profile) : null;
   const d = decideVerification(c.status, match, failedBefore);
   if (d.status !== null) {

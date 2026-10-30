@@ -207,6 +207,15 @@ export class MemoryRepository implements Repository {
     return Promise.resolve();
   }
 
+  hasAirtableChange(
+    airtableRecordId: string,
+    action: NewAirtableChange["action"],
+  ): Promise<boolean> {
+    return Promise.resolve(
+      this.airtableLog.some((c) => c.airtableRecordId === airtableRecordId && c.action === action),
+    );
+  }
+
   listAirtableChanges(limit: number): Promise<AirtableChangeRow[]> {
     return Promise.resolve(
       [...this.airtableLog]

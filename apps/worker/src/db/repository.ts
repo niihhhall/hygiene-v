@@ -52,6 +52,7 @@ export type LeadPatch = Partial<
     // Owner edits taken from Airtable (MARKEYE-153).
     | "fullName"
     | "firstName"
+    | "middleName"
     | "lastName"
     | "jobTitle"
     | "companyName"
@@ -246,6 +247,11 @@ export interface Repository {
   }): Promise<LeadRow | null>;
   /** Appends to the Airtable change log (MARKEYE-153). */
   insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void>;
+  /** True when the log already has this action for this Airtable record. */
+  hasAirtableChange(
+    airtableRecordId: string,
+    action: NewAirtableChange["action"],
+  ): Promise<boolean>;
   /** Newest first. */
   listAirtableChanges(limit: number): Promise<AirtableChangeRow[]>;
 

@@ -252,6 +252,23 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     await this.db.insert(airtableChanges).values([...rows]);
   }
 
+  async hasAirtableChange(
+    airtableRecordId: string,
+    action: NewAirtableChange["action"],
+  ): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: airtableChanges.id })
+      .from(airtableChanges)
+      .where(
+        and(
+          eq(airtableChanges.airtableRecordId, airtableRecordId),
+          eq(airtableChanges.action, action),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
   async listAirtableChanges(limit: number): Promise<AirtableChangeRow[]> {
     return this.db
       .select()
