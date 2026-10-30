@@ -77,7 +77,7 @@ const IsConnectionSchema = z.object({ isConnection: lenientBoolean }).loose();
 
 const AddLeadsSchema = z
   .object({
-    // At least one count must be present (checked in addLeadToCampaign); a missing one is 0.
+    // Completeness is checked in addLeadToCampaign; a missing count never means "0 added".
     addedLeadsCount: lenientNumber.nullish(),
     updatedLeadsCount: lenientNumber.nullish(),
     failedLeadsCount: lenientNumber.nullish(),
@@ -283,19 +283,17 @@ export async function addLeadToCampaign(
     cacheTtlMs: 0,
   });
   const parsed = AddLeadsSchema.safeParse(res.body);
-  // An unreadable answer (or one with no counts at all) is not "0 added": HeyReach may have
-  // queued the lead. Throw so the caller stops the day and the next attempt reconciles it
-  // (a re-add then reports the lead as updated).
-  if (
-    !parsed.success ||
-    (parsed.data.addedLeadsCount == null &&
-      parsed.data.updatedLeadsCount == null &&
-      parsed.data.failedLeadsCount == null)
-  )
-    throw new ResponseShapeError("heyreach", "unreadable add-leads answer");
+  // An unreadable or partial answer is not "0 added": HeyReach may have queued the lead.
+  // A positive added or updated count settles it. Anything else needs both counts stated
+  // explicitly before the lead can be marked failed. Otherwise throw so the caller stops
+  // the day and the next attempt reconciles it (a re-add then reports the lead as updated).
+  if (!parsed.success) throw new ResponseShapeError("heyreach", "unreadable add-leads answer");
+  const { addedLeadsCount: added, updatedLeadsCount: updated } = parsed.data;
+  const settled = (added ?? 0) >= 1 || (updated ?? 0) >= 1 || (added != null && updated != null);
+  if (!settled) throw new ResponseShapeError("heyreach", "partial add-leads answer");
   return {
-    addedLeadsCount: parsed.data.addedLeadsCount ?? 0,
-    updatedLeadsCount: parsed.data.updatedLeadsCount ?? 0,
+    addedLeadsCount: added ?? 0,
+    updatedLeadsCount: updated ?? 0,
     failedLeadsCount: parsed.data.failedLeadsCount ?? 0,
   };
 }

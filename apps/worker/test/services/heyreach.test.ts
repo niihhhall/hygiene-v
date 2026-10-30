@@ -227,8 +227,27 @@ describe("HeyReach adapter (live request shape)", () => {
     expect(classifyHeyReachError(error)?.kind).toBe("unavailable");
   });
 
+  it("reads an explicit zero-added answer as zero, not as unavailable", async () => {
+    const f = vi.fn<typeof fetch>(() =>
+      Promise.resolve(json(200, { addedLeadsCount: 0, updatedLeadsCount: 0 })),
+    );
+    const { ctx } = live(f);
+    expect(await addLeadToCampaign(cfg, 1001, lead, ctx)).toEqual({
+      addedLeadsCount: 0,
+      updatedLeadsCount: 0,
+      failedLeadsCount: 0,
+    });
+  });
+
   it("throws an unavailable error for an add answer without counts", async () => {
-    for (const body of [{}, { addedLeadsCount: "many" }, { updatedLeadsCount: null }]) {
+    const partial = [
+      {},
+      { addedLeadsCount: "many" },
+      { updatedLeadsCount: null },
+      { updatedLeadsCount: 0 },
+      { addedLeadsCount: 0, failedLeadsCount: 1 },
+    ];
+    for (const body of partial) {
       const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, body)));
       const { ctx } = live(f);
       const error = await addLeadToCampaign(cfg, 1001, lead, ctx).catch((e: unknown) => e);
