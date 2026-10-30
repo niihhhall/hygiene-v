@@ -12,7 +12,6 @@ export const PENDING_EXPIRY_DAYS = 21;
 // ---------------------------------------------------------------------------- eligibility
 
 export interface OutreachLeadView {
-  nextAction: string | null;
   linkedinStatus: string;
   linkedinUrl: string | null;
   airtableSyncStatus: string;
@@ -25,15 +24,15 @@ export interface OutreachRowView {
 }
 
 /**
- * A lead may be planned when hygiene says `ready_for_phase_2`, its LinkedIn profile is live,
- * it has a URL, it is synced to Airtable (where the owner's switch is read), and it has no
- * outreach row yet or a `not_sent` row without an owner hold.
+ * A lead may be planned when its LinkedIn profile is live, it has a URL, it is synced to
+ * Airtable (where the owner's switch is read), and it has no outreach row yet or a
+ * `not_sent` row without an owner hold. Email status, `next_action` and past email replies
+ * do not matter (owner rule 2026-10-30, MARKEYE-151): every verified profile gets one request.
  */
 export function isEligibleForOutreach(
   lead: OutreachLeadView,
   row: OutreachRowView | null,
 ): boolean {
-  if (lead.nextAction !== "ready_for_phase_2") return false;
   if (lead.linkedinStatus !== "linkedin_live") return false;
   if (lead.linkedinUrl === null || lead.linkedinUrl.trim() === "") return false;
   if (lead.airtableSyncStatus !== "synced" || lead.airtableRecordId === null) return false;

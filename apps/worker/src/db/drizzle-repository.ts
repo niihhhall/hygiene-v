@@ -482,7 +482,6 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
       )
       .where(
         and(
-          eq(leads.nextAction, "ready_for_phase_2"),
           eq(leads.linkedinStatus, "linkedin_live"),
           isNotNull(leads.linkedinUrl),
           sql`btrim(${leads.linkedinUrl}) <> ''`,

@@ -32,7 +32,6 @@ function seeded(seed: number): () => number {
 }
 
 const readyLead: OutreachLeadView = {
-  nextAction: "ready_for_phase_2",
   linkedinStatus: "linkedin_live",
   linkedinUrl: "https://www.linkedin.com/in/fixture-lead-1",
   airtableSyncStatus: "synced",
@@ -40,16 +39,14 @@ const readyLead: OutreachLeadView = {
 };
 
 describe("isEligibleForOutreach", () => {
-  it("accepts a ready, live lead with a URL and no row or a fresh not_sent row", () => {
+  it("accepts a live lead with a URL and no row or a fresh not_sent row", () => {
     expect(isEligibleForOutreach(readyLead, null)).toBe(true);
     expect(isEligibleForOutreach(readyLead, { status: "not_sent", hold: false })).toBe(true);
   });
 
   it.each([
-    ["not ready", { ...readyLead, nextAction: null }],
-    ["other next_action", { ...readyLead, nextAction: "manual_review" }],
-    ["excluded", { ...readyLead, nextAction: "exclude" }],
     ["not live", { ...readyLead, linkedinStatus: "linkedin_unknown" }],
+    ["not found", { ...readyLead, linkedinStatus: "linkedin_not_found" }],
     ["no URL", { ...readyLead, linkedinUrl: null }],
     ["blank URL", { ...readyLead, linkedinUrl: "  " }],
     ["not synced to Airtable", { ...readyLead, airtableSyncStatus: "pending" }],

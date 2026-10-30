@@ -145,9 +145,10 @@ export interface OutreachListFilter {
 export interface Repository {
   // ---- linkedin outreach (ADR 0004) ----
   /**
-   * Leads that may be planned for a connection request in this mode: `ready_for_phase_2`,
-   * `linkedin_live`, a non-blank LinkedIn URL, synced to Airtable with a record id, and no
-   * outreach row or a `not_sent` row without a hold. Ordered by created_at, then lead_id.
+   * Leads that may be planned for a connection request in this mode: `linkedin_live` (any
+   * `next_action`, MARKEYE-151), a non-blank LinkedIn URL, synced to Airtable with a record
+   * id, and no outreach row or a `not_sent` row without a hold. Ordered by created_at, then
+   * lead_id.
    */
   listOutreachEligibleLeads(mode: OutreachMode, limit: number): Promise<LeadRow[]>;
   getOutreach(leadUuid: string, mode: OutreachMode): Promise<LinkedinOutreachRow | null>;

@@ -210,7 +210,7 @@ describe("runOutreachDay pacing", () => {
     expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
   });
 
-  it("never plans excluded, non-ready or non-live leads, or leads without a URL", async () => {
+  it("plans every live lead whatever next_action says, never non-live or URL-less ones", async () => {
     const { s, repo, steps, fixtures } = await setup({ leads: 1 });
     await addLead(repo, 2, { nextAction: "exclude" });
     await addLead(repo, 3, { nextAction: "manual_review" });
@@ -218,10 +218,10 @@ describe("runOutreachDay pacing", () => {
     await addLead(repo, 5, { linkedinUrl: null });
     await addLead(repo, 6, { inAirtable: false });
     const summary = await runOutreachDay(s, steps);
-    expect(summary.planned).toBe(1);
-    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01"]);
-    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(1);
-    expect(await statusOf(repo, "T-02")).toBeNull();
+    expect(summary.planned).toBe(3);
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01", "T-02", "T-03"]);
+    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(3);
+    expect(await statusOf(repo, "T-04")).toBeNull();
     // A lead not yet in Airtable gets no outreach row, no Airtable write and no hold.
     expect(await statusOf(repo, "T-06")).toBeNull();
     expect(airtableWrites(fixtures).map((w) => w.leadId)).not.toContain("T-06");
@@ -622,11 +622,11 @@ describe("hard stops send nothing", () => {
     expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
   });
 
-  it("skips a slot whose lead is no longer ready", async () => {
+  it("skips a slot whose lead's LinkedIn is no longer live", async () => {
     const { s, repo, fixtures, clock } = await setup({ leads: 1 });
     await planOutreachDay(s);
     const lead = await repo.getLeadByLeadId("T-01");
-    if (lead) await repo.updateLead(lead.id, { nextAction: "exclude" });
+    if (lead) await repo.updateLead(lead.id, { linkedinStatus: "linkedin_unknown" });
     clock.advance(30 * MIN);
     expect(await sendOneConnection(s, "T-01")).toMatchObject({
       status: "not_sent",

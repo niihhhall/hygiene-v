@@ -549,7 +549,7 @@ describe.each(implementations)("%s", (_name, impl) => {
       expect((await repo.getOutreach(lead.id, "live"))?.status).toBe("accepted");
     });
 
-    it("lists eligible leads: ready, live, URL, in Airtable, no row or not_sent without hold", async () => {
+    it("lists eligible leads: live (any next_action), URL, in Airtable, no row or not_sent without hold", async () => {
       const fresh = await readyLead("E-01");
       const notSent = await readyLead("E-02");
       await repo.upsertOutreach(notSent.id, "live", { status: "not_sent" });
@@ -561,6 +561,7 @@ describe.each(implementations)("%s", (_name, impl) => {
       await repo.upsertOutreach(sent.id, "live", { status: "sent" });
       const accepted = await readyLead("E-06");
       await repo.upsertOutreach(accepted.id, "live", { status: "accepted" });
+      // Every verified profile is eligible, whatever next_action says (MARKEYE-151).
       await readyLead("E-07", { nextAction: "manual_review" });
       await readyLead("E-08", { nextAction: "exclude" });
       await readyLead("E-09", { linkedinStatus: "linkedin_unknown" });
@@ -574,7 +575,7 @@ describe.each(implementations)("%s", (_name, impl) => {
       await repo.upsertOutreach(fresh.id, "dry_run", { status: "sent" });
 
       const live = await repo.listOutreachEligibleLeads("live", 50);
-      expect(live.map((l) => l.leadId)).toEqual(["E-01", "E-02"]);
+      expect(live.map((l) => l.leadId)).toEqual(["E-01", "E-02", "E-07", "E-08"]);
       expect(live[0]?.id).toBe(fresh.id);
       expect((await repo.listOutreachEligibleLeads("live", 1)).map((l) => l.leadId)).toEqual([
         "E-01",
