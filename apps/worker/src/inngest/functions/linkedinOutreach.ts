@@ -79,6 +79,8 @@ export const VERIFY_LEAD_HOURS = 2;
  */
 export function verifyCron(env: AppEnv): string {
   const start = env.LINKEDIN_SEND_WINDOW.startMinutes - VERIFY_LEAD_HOURS * 60;
+  // A window opening before 02:00 is not a planned setting (owner's window is 09:00); the
+  // clamp keeps the cron valid and the check still runs before the window, just closer to it.
   const minutes = Math.max(0, start);
   const days = env.LINKEDIN_SEND_WEEKENDS ? "*" : "1-5";
   return `TZ=${env.LINKEDIN_SEND_TIMEZONE} ${String(minutes % 60)} ${String(Math.floor(minutes / 60))} * * ${days}`;
