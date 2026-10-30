@@ -7,6 +7,7 @@ import { zonedParts } from "../../src/lib/timezone";
 import {
   inlineOutreachSteps,
   MAX_PLAN_ROUNDS,
+  postAlertTest,
   planOutreachDay,
   resetLeftovers,
   runOutreachDay,
@@ -18,7 +19,6 @@ import { profileHash } from "../../src/services/heyreach.service";
 import type { FixtureResponder, FixtureResponse } from "../../src/services/provider-client";
 import { FakeClock } from "../helpers/fake-clock";
 import { normalizedLead } from "../helpers/fixtures";
-import { slackPosts } from "../helpers/outreach";
 
 const NY = "America/New_York";
 /** Thursday 2026-10-29 08:59 New York (EDT, UTC-4). */
@@ -136,6 +136,10 @@ async function statusOf(repo: MemoryRepository, leadId: string) {
   return lead ? repo.getOutreach(lead.id, "dry_run") : null;
 }
 
+/** Slack posts the fixture answered, as stored payloads. */
+const slackPosts = (fixtures: CountingFixtures) =>
+  fixtures.of("/incoming-webhook").map((c) => c.payload as { kind: string; leadId: string | null });
+
 const airtableWrites = (fixtures: CountingFixtures) =>
   fixtures
     .of("/v0/{base}/{table}/outreach")
@@ -201,6 +205,14 @@ describe("runOutreachDay pacing", () => {
     const summary = await runOutreachDay(s, steps);
     expect(summary.stoppedBy).toBe("account_warning");
     expect(slackPosts(fixtures).map((p) => p.kind)).toEqual(["plan", "stopped"]);
+  });
+
+  it("alert test posts one [TEST] sample of every alert, with synthetic text only", async () => {
+    const { s, fixtures } = await setup({ leads: 0 });
+    const res = await postAlertTest(s.slack, s.ctx);
+    expect(res).toEqual({ posted: 7, delivered: 7 });
+    const texts = fixtures.of("/incoming-webhook").map((c) => (c.payload as { kind: string }).kind);
+    expect(texts).toEqual(Array.from({ length: 7 }, () => "test"));
   });
 
   it("posts a failure line with the reason when HeyReach adds nobody", async () => {

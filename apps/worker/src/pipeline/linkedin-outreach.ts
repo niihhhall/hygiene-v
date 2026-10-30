@@ -61,7 +61,7 @@ import {
   type HeyReachLead,
 } from "../services/heyreach.service";
 import { storedProviderName, type CallContext } from "../services/provider-client";
-import { postSlack, type SlackResult } from "../services/slack.service";
+import { postSlack, type SlackConfig, type SlackResult } from "../services/slack.service";
 import type { OutreachServices } from "./outreach-services";
 
 /** Durable step tools: Inngest `step.run` and `step.sleepUntil`, or inline equivalents. */
@@ -1234,4 +1234,33 @@ export async function handleHeyReachEvent(
   if (!mayAlert || uuid === null) return { ...applied, alerted: false };
   const alert = await steps.run(`alert-${uuid}`, () => alertAcceptance(s, uuid));
   return { ...applied, alerted: alert.delivered };
+}
+
+// ============================================================================ alert test (MARKEYE-151)
+
+/** Synthetic lead for the `[TEST]` samples: never a real person. */
+const TEST_LEAD = { fullName: "Test Lead", companyName: "Example Firm" };
+
+/**
+ * Posts one `[TEST]` sample of every outreach Slack alert to the real channel. Uses the
+ * configured webhook even in dry run, because the owner asked for it; text is synthetic.
+ */
+export async function postAlertTest(
+  slack: SlackConfig | null,
+  ctx: CallContext,
+): Promise<{ posted: number; delivered: number }> {
+  const t = (text: string) => `[TEST] ${text}`;
+  const samples: [Parameters<typeof postSlack>[3]["kind"], string][] = [
+    ["test", t(planMessage("2026-01-01", 20, "09:12 America/New_York", null, true))],
+    ["test", t(sentMessage(TEST_LEAD, true))],
+    ["test", t(failedMessage(TEST_LEAD, "HeyReach added 0 leads (failed 1)", true))],
+    ["test", t(stopMessage("account_warning", "sender account warning", true))],
+    ["test", t(stopMessage("heyreach_unavailable", "HeyReach HTTP 503", true))],
+    ["test", t(acceptanceMessage({ ...TEST_LEAD, linkedinUrl: null }, true))],
+    ["test", t(summaryMessage({ sent: 18, accepted: 3, failed: 1, sent_manually: 1 }, true))],
+  ];
+  let delivered = 0;
+  for (const [kind, text] of samples)
+    if ((await postSlack(slack, text, ctx, { kind, leadId: null })).delivered) delivered++;
+  return { posted: samples.length, delivered };
 }

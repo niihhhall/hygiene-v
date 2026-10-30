@@ -14,6 +14,7 @@ import {
 } from "./inngest/functions/csvImportWorkflow";
 import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkflow";
 import {
+  createAlertTestJob,
   createHeyReachWebhookHandler,
   createLinkedinOutreachDay,
   createLinkedinOutreachScout,
@@ -22,6 +23,8 @@ import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
 import { createLogger } from "./lib/logger";
 import { sentryOptionsFromRawEnv } from "./lib/sentry";
+import { systemClock } from "./lib/utils";
+import { postAlertTest } from "./pipeline/linkedin-outreach";
 import { buildOutreachServices } from "./pipeline/outreach-services";
 import { buildServices } from "./pipeline/services";
 
@@ -73,6 +76,7 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
       createLinkedinOutreachDay(inngest, env, outreachServices),
       createLinkedinOutreachScout(inngest, env, outreachServices),
       createHeyReachWebhookHandler(inngest, env, outreachServices),
+      createAlertTestJob(inngest, env),
     ];
     const strings = Object.fromEntries(
       Object.entries(rawEnv).filter((e): e is [string, string] => typeof e[1] === "string"),
@@ -99,6 +103,19 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
     sendEvents: async (events) => {
       const res = await inngest.send(events);
       return res.ids;
+    },
+    alertTest: () => {
+      const r = getRepo();
+      if (!r) return Promise.resolve({ posted: 0, delivered: 0 });
+      const slack = env.SLACK_WEBHOOK_URL ? { webhookUrl: env.SLACK_WEBHOOK_URL } : null;
+      // Live context on purpose: the test must reach the real Slack channel.
+      return postAlertTest(slack, {
+        repo: r,
+        logger,
+        mode: "live",
+        clock: systemClock,
+        limiterFor: () => undefined,
+      });
     },
   });
   return Promise.resolve(app.fetch(request));
