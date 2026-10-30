@@ -189,6 +189,10 @@ message, no InMail. HeyReach sends from your own LinkedIn account.
    ```
 
    Put the secret's value after `token=`. Treat the full URL like a password.
+   HeyReach refuses a webhook for a campaign in DRAFT ("statuses which are not allowed"), so
+   create both right after the campaign is started on pilot day. The API call is
+   `POST /webhooks/CreateWebhook` with `webhookName` (at most 25 characters), `webhookUrl`,
+   `eventType` and `campaignIds`.
 4. **Start the campaign** in HeyReach on pilot day. Requests are only sent while the
    campaign is running.
 

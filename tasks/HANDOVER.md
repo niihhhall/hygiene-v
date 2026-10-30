@@ -111,18 +111,24 @@ Linear (workspace markeye, team MARKEYE, project P-MARKEYE-6, milestone "M9: Lin
 
 ## Next steps, in order (each live step needs the owner's OK)
 
-1. Run `pnpm outreach:dry-run` once on `main` and show the owner the plan it prints.
-2. Apply migrations to Neon: `pnpm db:migrate` (owner OK first). Never run the repository
-   contract test against this database; it empties every table.
-3. Deploy the Worker (MARKEYE-75): owner logs in to Cloudflare once; `cd apps/worker`,
-   `npx wrangler secret put <NAME>` for every secret, `npx wrangler deploy`, register
-   `https://<worker>.workers.dev/api/inngest` in Inngest Cloud, check `GET /api/health` with
-   the bearer token.
-4. Set the HeyReach webhook to the Worker URL with `HEYREACH_WEBHOOK_SECRET`.
-5. Pilot (MARKEYE-150): switch `LINKEDIN_OUTREACH_MODE` to live for 5 leads, owner launches the
-   campaign, check LinkedIn for warnings, Airtable and Slack. Stop at the first warning.
-6. Then the rest at 20 per weekday until the trial ends.
-7. Older items waiting on the owner: Sentry test event, MARKEYE-95 Attio scope (then 96),
+Done on 2026-10-30:
+- `pnpm outreach:dry-run` on `main`: 5 synthetic leads planned 09:12 to 12:26 New York, all
+  sent in fixtures, 1 accepted by the scout, nothing real called.
+- Migrations 0001 and 0002 applied to Neon (`linkedin_outreach` table, empty; 243 leads
+  intact). `pnpm db:migrate` needs `DATABASE_URL` in the shell (load it from `.dev.vars`).
+  Never run the repository contract test against this database; it empties every table.
+- Worker deployed (dry run) with 39 secrets from `.dev.vars` via `npx wrangler secret bulk`
+  (skipped RUN_MODE, LOG_LEVEL, LINKEDIN_OUTREACH_MODE, INNGEST_DEV; SENTRY_ENVIRONMENT set
+  to production). `/api/health` ok, Inngest Cloud registered (`PUT /api/inngest`). Wrangler
+  is logged in to the owner's Cloudflare account. Worker URL: `npx wrangler deployments list`.
+- HeyReach webhooks NOT created: HeyReach refuses them while the campaign is DRAFT.
+
+1. Pilot day (MARKEYE-150), owner's OK: owner starts the "CFO Leads" campaign, then create the
+   two webhooks (RUNBOOK section 9), then switch `RUN_MODE` and `LINKEDIN_OUTREACH_MODE` to
+   live in `wrangler.toml` through a reviewed PR and redeploy. 5 leads, check LinkedIn for
+   warnings, Airtable and Slack. Stop at the first warning.
+2. Then the rest at 20 per weekday until the trial ends.
+3. Older items waiting on the owner: Sentry test event, MARKEYE-95 Attio scope (then 96),
    MARKEYE-97 license, markeye-bot credentials, credit-gap decision for the remaining leads.
 
 ## Weak points

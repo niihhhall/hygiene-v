@@ -128,11 +128,17 @@ to date after every piece of work (see `conventions.md`).
    the Cloudflare Worker paces them (20 per weekday, 09:00 to 13:00 New York, random gaps);
    the scout writes status to Airtable and posts acceptances to Slack. Airtable fields
    `li_request_status`, `li_request_sent_at`, `li_accepted_at` added by the owner and checked.
+   Done 2026-10-30: migrations 0001 and 0002 applied to Neon (3 applied, `linkedin_outreach`
+   empty, 243 leads intact); Worker deployed in dry run (MARKEYE-75 Done), 39 secrets loaded
+   from `.dev.vars` (not RUN_MODE, LOG_LEVEL, LINKEDIN_OUTREACH_MODE, INNGEST_DEV;
+   SENTRY_ENVIRONMENT=production), `/api/health` ok, Inngest Cloud registered. Worker URL:
+   Cloudflare dashboard or `npx wrangler deployments list` (not written here, repo goes public).
    Remaining, each with the owner's OK:
-   1. `pnpm db:migrate` to apply migrations 0001 and 0002 (new `linkedin_outreach` table).
-   2. Deploy the Worker and register Inngest (MARKEYE-75).
-   3. Point the HeyReach webhook at the Worker.
-   4. 5-lead live pilot, then the rest at 20 per weekday (MARKEYE-150).
+   1. Pilot day: owner starts the "CFO Leads" campaign, then create the two HeyReach webhooks
+      (HeyReach refuses webhooks on a DRAFT campaign; RUNBOOK section 9).
+   2. Switch outreach to live for the 5-lead pilot: `RUN_MODE` and `LINKEDIN_OUTREACH_MODE`
+      both live (wrangler.toml `[vars]`, through a reviewed PR per ADR 0004), redeploy.
+   3. Then the rest at 20 per weekday (MARKEYE-150).
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 9. MARKEYE-95 then 96: Attio CRM.
@@ -147,8 +153,8 @@ to date after every piece of work (see `conventions.md`).
   verification_deferred leads and finish later.
 - Answers for MARKEYE-95 (Attio scope) and MARKEYE-97 (license: MIT, Apache 2.0 or AGPL).
 - markeye-bot: Client ID and Client secret, to post updates as the bot.
-- M9 LinkedIn outreach: OK to run `pnpm db:migrate`, Cloudflare login for the Worker deploy
-  (MARKEYE-75). SLACK_WEBHOOK_URL is filled (2026-10-30). HEYREACH_API_KEY filled and checked 2026-10-29 (1 LinkedIn
+- M9 LinkedIn outreach: pilot day choice and go-ahead (MARKEYE-150); exact HeyReach trial end
+  date for `HEYREACH_TRIAL_ENDS_ON`. Migrations and deploy are done (2026-10-30). HEYREACH_API_KEY filled and checked 2026-10-29 (1 LinkedIn
   account connected, daily connection limit set to 20). HeyReach trial started 2026-10-28
   (ends about 2026-11-11). HeyReach campaign "CFO Leads" set up as DRAFT, 0 leads, id in
   `HEYREACH_CAMPAIGN_ID`. Send window 09:00 to 13:00 New York, Mon to Fri. Owner's switch:
