@@ -38,7 +38,8 @@ LinkedIn profile. This is the first time the system reaches out to a person.
   Neon, a LinkedIn URL, already synced to Airtable (`airtable_sync_status = synced` and an
   `airtable_record_id`), and no outreach row for the mode or a row with `status = not_sent`
   and no hold.
-- **Pacing.** One Inngest cron each weekday at the window start in the send zone (default
+- **Pacing.** One Inngest cron each send day (weekdays; every day when
+  `LINKEDIN_SEND_WEEKENDS=true`, owner decision 2026-10-30 so no trial day is lost) at the window start in the send zone (default
   09:00 to 13:00 `America/New_York`). The run plans at most `LINKEDIN_DAILY_LIMIT` (20, cannot
   be raised) minus what was already sent or scheduled today, spreads them over the window with
   random times and gaps of at least 3 minutes, then sleeps until each time and sends one lead.
@@ -171,7 +172,7 @@ Airtable and Neon `li_request_status`:
 ## Consequences
 
 - The system now contacts people, but only by plain connection request, at most 20 per
-  weekday, and only after a dry run, a 5-lead pilot and the owner's OK for each live step.
+  day (weekends included since 2026-10-30), and only after a dry run, a 5-lead pilot and the owner's OK for each live step.
 - The HeyReach trial ends about 2026-11-11. After that no requests go out and acceptances are
   no longer tracked, so sending starts on day 1 of the trial.
 - The owner creates the three outreach fields in the Airtable base by hand (runbook).

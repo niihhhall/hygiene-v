@@ -158,7 +158,8 @@ message, no InMail. HeyReach sends from your own LinkedIn account.
 
 ### What it does
 
-- Every weekday at 09:00 New York it picks up to 20 leads and sends their requests at random
+- Every send day (Monday to Friday, or every day when `LINKEDIN_SEND_WEEKENDS=true`, which is
+  on since 2026-10-30) at 09:00 New York it picks up to 20 leads and sends their requests at random
   times between 09:00 and 13:00 New York, at least 3 minutes apart.
 - A lead is picked only when it is `ready_for_phase_2`, has a live LinkedIn profile, and has
   no request yet.
@@ -237,7 +238,7 @@ connected, and HeyReach reports an earlier invitation.
 
 | Value | Meaning |
 |---|---|
-| `not_sent` | No request yet. The lead can be picked on a later weekday. |
+| `not_sent` | No request yet. The lead can be picked on a later send day. |
 | `scheduled` | Picked for today; the request goes out at the planned time. |
 | `sent` | The request was handed to HeyReach, which sends it within minutes. |
 | `sent_manually` | You (or an earlier invitation) already sent a request. We never send one. |

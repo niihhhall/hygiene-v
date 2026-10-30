@@ -61,7 +61,7 @@ to date after every piece of work (see `conventions.md`).
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
 - `main` is green. `pnpm check` passes (about 694 tests after PR #9). The dry run is deterministic and needs no
   network.
-- Merged: PR #1 to #9. PR #9 (M9 LinkedIn outreach, dry run, 2026-10-30). PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
+- Merged: PR #1 to #10. PR #10 (weekends, outreach live, 2026-10-30). PR #9 (M9 LinkedIn outreach, dry run, 2026-10-30). PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
   email finders, published-address step, run-rows, approve-email, tools:screen; 24 bot
   findings fixed, none new on the second pass. PR #5: Bright Data timeout fix. PR #6: Sentry, with three privacy fixes
   from the bots (stays off without scrub hooks, no request data collected, DB query params
@@ -125,7 +125,7 @@ to date after every piece of work (see `conventions.md`).
 7. M9: LinkedIn outreach. Built in dry run and merged in PR #9 on 2026-10-30 (merge commit
    `847edad`, 7 bot rounds, 25 findings fixed, about 694 tests). MARKEYE-147, 148 and 149
    Done. HeyReach sends plain connection requests from the owner's own account; Inngest on
-   the Cloudflare Worker paces them (20 per weekday, 09:00 to 13:00 New York, random gaps);
+   the Cloudflare Worker paces them (20 per day incl. weekends, 09:00 to 13:00 New York);
    the scout writes status to Airtable and posts acceptances to Slack. Airtable fields
    `li_request_status`, `li_request_sent_at`, `li_accepted_at` added by the owner and checked.
    Done 2026-10-30: migrations 0001 and 0002 applied to Neon (3 applied, `linkedin_outreach`
@@ -133,12 +133,15 @@ to date after every piece of work (see `conventions.md`).
    from `.dev.vars` (not RUN_MODE, LOG_LEVEL, LINKEDIN_OUTREACH_MODE, INNGEST_DEV;
    SENTRY_ENVIRONMENT=production), `/api/health` ok, Inngest Cloud registered. Worker URL:
    Cloudflare dashboard or `npx wrangler deployments list` (not written here, repo goes public).
-   Remaining, each with the owner's OK:
-   1. Pilot day: owner starts the "CFO Leads" campaign, then create the two HeyReach webhooks
-      (HeyReach refuses webhooks on a DRAFT campaign; RUNBOOK section 9).
-   2. Switch outreach to live for the 5-lead pilot: `RUN_MODE` and `LINKEDIN_OUTREACH_MODE`
-      both live (wrangler.toml `[vars]`, through a reviewed PR per ADR 0004), redeploy.
-   3. Then the rest at 20 per weekday (MARKEYE-150).
+   PR #10 merged 2026-10-30 (`c73562b`, CodeRabbit 2 findings fixed, Macroscope no issues):
+   weekend flag `LINKEDIN_SEND_WEEKENDS`, flaky Bright Data timer test fixed, outreach LIVE
+   (`RUN_MODE`, `LINKEDIN_OUTREACH_MODE` live, weekends on). Deployed, health live, Inngest
+   re-synced. Secrets: `LINKEDIN_DAILY_LIMIT=5` for the pilot, `HEYREACH_TRIAL_ENDS_ON=2026-11-11`.
+   Remaining:
+   1. Owner starts the "CFO Leads" campaign and adds Saturday and Sunday to its schedule.
+   2. Create the two HeyReach webhooks (refused while DRAFT; RUNBOOK section 9).
+   3. Pilot 2026-10-30: up to 5 requests, check LinkedIn, Airtable, Slack (MARKEYE-150).
+   4. Clean pilot and owner OK: `LINKEDIN_DAILY_LIMIT` back to 20.
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 9. MARKEYE-95 then 96: Attio CRM.
@@ -157,7 +160,7 @@ to date after every piece of work (see `conventions.md`).
   date for `HEYREACH_TRIAL_ENDS_ON`. Migrations and deploy are done (2026-10-30). HEYREACH_API_KEY filled and checked 2026-10-29 (1 LinkedIn
   account connected, daily connection limit set to 20). HeyReach trial started 2026-10-28
   (ends about 2026-11-11). HeyReach campaign "CFO Leads" set up as DRAFT, 0 leads, id in
-  `HEYREACH_CAMPAIGN_ID`. Send window 09:00 to 13:00 New York, Mon to Fri. Owner's switch:
+  `HEYREACH_CAMPAIGN_ID`. Send window 09:00 to 13:00 New York, every day (weekends on 2026-10-30). Owner's switch:
   only Airtable `linkedin_status = linkedin_live` leads are sent, read right before each
   send. Context handover for a new session: `tasks/HANDOVER.md`.
   Airtable outreach fields added by the owner and checked by API on 2026-10-30:

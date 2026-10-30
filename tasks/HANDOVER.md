@@ -56,7 +56,9 @@ Decisions (all by the owner):
   LinkedIn's official API and Zernio cannot send connection requests.
 - **Inngest on the existing Cloudflare Worker** schedules and paces. No Temporal, no Render.
   Works with the laptop off.
-- **20 requests per weekday**, **09:00 to 13:00 New York time** (about 19:30 to 23:30 India),
+- **20 requests per day, every day including weekends** (owner, 2026-10-30; was weekdays),
+  **09:00 to 13:00 New York time** (about 18:30 to 22:30 India until the US clock change on
+  1 Nov, then 19:30 to 23:30),
   random gaps. HeyReach proxy region stays India.
 - **Owner's switch**: only leads whose Airtable `linkedin_status` is `linkedin_live` are sent,
   read right before each send. A change he makes is saved in Neon as a permanent hold
@@ -87,8 +89,8 @@ Accounts and setup:
   tracking stop.
 - HeyReach API: base `https://api.heyreach.io/api/public`, header `X-API-KEY`.
 - HeyReach campaign "CFO Leads": id in `HEYREACH_CAMPAIGN_ID`, status DRAFT, 0 leads, one step
-  (plain connection request, no note), auto-withdraw after 21 days, Mon to Fri 09:00 to 13:00
-  New York, sender = owner. Do not launch it before pilot day.
+  (plain connection request, no note), auto-withdraw after 21 days, 09:00 to 13:00 New York,
+  sender = owner. Owner must start it and add Saturday and Sunday to its schedule.
 - Check in HeyReach settings that the daily connection limit is 20 (25 or 40 was seen once).
 - Airtable base "Lead Hygiene List", table `Leads`: owner added `li_request_status` (single
   select: not_sent, scheduled, sent, sent_manually, already_connected, accepted,
@@ -123,11 +125,20 @@ Done on 2026-10-30:
   is logged in to the owner's Cloudflare account. Worker URL: `npx wrangler deployments list`.
 - HeyReach webhooks NOT created: HeyReach refuses them while the campaign is DRAFT.
 
-1. Pilot day (MARKEYE-150), owner's OK: owner starts the "CFO Leads" campaign, then create the
-   two webhooks (RUNBOOK section 9), then switch `RUN_MODE` and `LINKEDIN_OUTREACH_MODE` to
-   live in `wrangler.toml` through a reviewed PR and redeploy. 5 leads, check LinkedIn for
-   warnings, Airtable and Slack. Stop at the first warning.
-2. Then the rest at 20 per weekday until the trial ends.
+- PR #10 merged 2026-10-30 (merge `c73562b`): weekend flag `LINKEDIN_SEND_WEEKENDS`, flaky
+  Bright Data timer test fixed, and `wrangler.toml` now has `RUN_MODE=live`,
+  `LINKEDIN_OUTREACH_MODE=live`, `LINKEDIN_SEND_WEEKENDS=true`. Deployed, health says live,
+  Inngest re-synced. Worker secrets: `LINKEDIN_DAILY_LIMIT=5` (pilot),
+  `HEYREACH_TRIAL_ENDS_ON=2026-11-11`. Stop switch: `npx wrangler secret put
+  LINKEDIN_OUTREACH_PAUSED` with `true`.
+- 27 leads in Neon are ready_for_phase_2 and linkedin_live.
+
+1. Owner starts the "CFO Leads" campaign in HeyReach and adds Saturday and Sunday to its
+   schedule. Until then each send goes back to not_sent with `campaign_not_running` (safe).
+2. Right after: create the two HeyReach webhooks (RUNBOOK section 9).
+3. Pilot day 2026-10-30: up to 5 requests between 09:00 and 13:00 New York. Check LinkedIn
+   for warnings, Airtable and Slack. Stop at the first warning.
+4. If the pilot is clean, owner OK: `LINKEDIN_DAILY_LIMIT` secret back to 20.
 3. Older items waiting on the owner: Sentry test event, MARKEYE-95 Attio scope (then 96),
    MARKEYE-97 license, markeye-bot credentials, credit-gap decision for the remaining leads.
 

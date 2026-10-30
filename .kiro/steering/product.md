@@ -56,7 +56,8 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
   are `ready_for_phase_2` with a live, verified LinkedIn profile. Owner's own LinkedIn
   account (standard, not Premium).
 - **Inngest** on the existing **Cloudflare Worker** schedules and paces: at most 20 requests
-  per day, weekdays, inside a set time window, with random gaps. **HeyReach** (14-day free
+  per day, every day including Saturday and Sunday (owner, 2026-10-30, flag
+  `LINKEDIN_SEND_WEEKENDS`), inside a set time window, with random gaps. **HeyReach** (14-day free
   trial, API + webhooks) does the sending. Runs with the owner's laptop off. Temporal was
   considered and dropped (owner decision 2026-10-29): Inngest is already in the stack and free.
   Zernio and LinkedIn's official API cannot send connection requests.
@@ -81,8 +82,8 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
 - Airtable `li_request_status` values: not_sent, scheduled, sent, sent_manually,
   already_connected, accepted, skipped_owner_hold, pending_expired, failed.
 - HeyReach campaign "CFO Leads" (id in `HEYREACH_CAMPAIGN_ID`): one step, plain connection
-  request, no note, auto-withdraw after 21 days, Mon to Fri 09:00 to 13:00 New York time,
-  sender = owner. Status DRAFT, 0 leads (checked by API 2026-10-29).
+  request, no note, auto-withdraw after 21 days, 09:00 to 13:00 New York time (schedule must
+  include Saturday and Sunday), sender = owner. Live on the Worker since 2026-10-30 (PR #10).
 - Dry run first, then a 5-lead live pilot, then the rest. Each live step needs the owner's OK.
 - The repo will be public: no real lead data, account ids or tokens in code or fixtures.
 
