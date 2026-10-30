@@ -149,8 +149,9 @@ to date after every piece of work (see `conventions.md`).
    alerts for every step, Sentry warnings, `/api/alerts/test` false alarm. Rows 4 and 19 fixed in
    Neon (done).
    **In progress: MARKEYE-152** (branch `markeye-152-daily-linkedin-check`): daily LinkedIn check on the Worker, laptop off. Each send day at 07:00 New York the next 20 unchecked leads (oldest first) get a Bright Data check with the approved name and company rule; match = `linkedin_live` (joins the 09:00 send), mismatch = manual_review, no profile = not found, unreadable = retried once. Airtable sync right away, one Slack line. Setting `LINKEDIN_VERIFY_DAILY` (default 20). No PhantomBuster (owner, 2026-10-30).
+   **In progress: MARKEYE-153** (same PR): Airtable to Neon every 30 minutes. An owner edit (value differs from Neon and changed after our last sync) is copied into Neon; watched fields full_name, job_title, company_name, company_domain, linkedin_url, linkedin_status. New link alone = unchecked again (07:00 check); link plus linkedin_live = trusted (owner chose A+B). New Airtable rows become new leads after a duplicate check. Every change logged in a new Neon table `airtable_changes`.
    Remaining:
-   1. MARKEYE-152 PR, bots, owner merge, deploy, first run checked in Slack.
+   1. MARKEYE-152 + 153 PR, bots, owner merge, deploy, first runs checked in Slack, real test on rows 4 and 19.
    2. MARKEYE-151 PR, bots, merge, deploy, then the alert test with the owner.
    4. LinkedIn check for rows 41 to 243 in batches of 40; each live lead joins the queue.
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.

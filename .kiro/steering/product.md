@@ -60,6 +60,9 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
 - **Daily LinkedIn check on the Worker (owner, 2026-10-30, MARKEYE-152):** 20 leads a day, not big
   batches, 2 hours before the send window, so new leads are checked just before they are sent,
   with the laptop off. Bright Data only (logged out). Mismatches go to manual_review.
+- **Airtable edits reach Neon (owner, 2026-10-30, MARKEYE-153):** every 30 minutes the Worker
+  copies the owner's Airtable edits to watched lead fields into Neon and creates new rows as leads.
+  A new LinkedIn link alone is checked again; link plus `linkedin_live` is trusted. All logged.
 - A skipped slot (already invited, already connected, held, failed) is refilled the same day
   with the next eligible lead, so each day reaches its limit while leads and window remain.
 - Every step alerts in the owner's Slack channel: morning plan, each send, each failure,
