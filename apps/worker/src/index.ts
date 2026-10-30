@@ -4,7 +4,7 @@
  */
 import { withSentry } from "@sentry/cloudflare";
 import { serve } from "inngest/cloudflare";
-import { createApp } from "./api/app";
+import { ALERT_TEST_CRASH_HEADER, createApp } from "./api/app";
 import { createRepository, pingDatabase } from "./db/client";
 import type { Repository } from "./db/repository";
 import { createInngest } from "./inngest/client";
@@ -118,7 +118,14 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
       });
     },
   });
-  return Promise.resolve(app.fetch(request));
+  return Promise.resolve(app.fetch(request)).then((res) => {
+    // The API turns every error into a clean 500, which Cloudflare logs as outcome "ok". Only
+    // the bearer-checked alert test sets this marker; it is rethrown so Cloudflare Issues
+    // records a real Worker exception (MARKEYE-151).
+    if (res.headers.get(ALERT_TEST_CRASH_HEADER) === "1")
+      throw new Error("[TEST] Cloudflare Issues alert check from hygiene-v (safe to ignore)");
+    return res;
+  });
 }
 
 const worker: ExportedHandler<Record<string, unknown>> = {

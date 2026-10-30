@@ -25,6 +25,9 @@ import { parseHeyReachWebhook } from "../services/heyreach.service";
 import { storedProviderName } from "../services/provider-client";
 import { EVENTS, eventIds, HeyReachWebhookEventSchema } from "../inngest/client";
 
+/** Response header the alert test sets when it asks the Worker to crash on purpose. */
+export const ALERT_TEST_CRASH_HEADER = "x-alert-test-crash";
+
 export const MAX_CSV_BYTES = 5 * 1024 * 1024;
 export const MAX_WEBHOOK_BYTES = 64 * 1024;
 export const MANUAL_EMAIL_CONFIDENCE = 95;
@@ -343,8 +346,10 @@ export function createApp(deps: ApiDeps) {
         data: {},
       },
     ]);
+    // The Worker entry sees this marker and throws, so Cloudflare Issues records a real
+    // exception; any other 500 (say a failed Inngest send above) never carries it.
     if (c.req.query("crash") === "true")
-      throw new Error("[TEST] Cloudflare Issues alert check from hygiene-v (safe to ignore)");
+      return c.json({ crash: true }, 500, { [ALERT_TEST_CRASH_HEADER]: "1" });
     return c.json({ slack, sentry: "sent", inngest: "queued" });
   });
 
