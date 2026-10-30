@@ -731,11 +731,19 @@ async function trackingStop(
   return { stop, notify: true };
 }
 
-function notifyTrackingStopped(s: OutreachServices, reason: TrackingStopReason) {
-  return postSlack(s.slack, trackingStoppedMessage(reason, s.live), s.ctx, {
+async function notifyTrackingStopped(s: OutreachServices, reason: TrackingStopReason) {
+  const res = await postSlack(s.slack, trackingStoppedMessage(reason, s.live), s.ctx, {
     kind: "tracking_stopped",
     leadId: null,
   });
+  // A failed post gives the claim back (the marker is dropped, the stop stays), so a later
+  // scout posts the note. Without a webhook URL the log line is the note.
+  if (!res.delivered && res.reason !== "not_configured")
+    await s.repo.setProviderHealth(heyreachHealthName(s), {
+      state: "exhausted",
+      lastError: `HeyReach tracking stopped: ${reason}`,
+    });
+  return res;
 }
 
 /**

@@ -314,6 +314,27 @@ describe("owner switch and requests already sent", () => {
     expect(retried?.pendingSince?.getTime()).toBe(THU_0859 - 60 * MIN);
   });
 
+  it("does not fail a lead on an unreadable add answer; the retry reconciles it", async () => {
+    const { s, repo, fixtures, clock } = await setup({ leads: 1 });
+    fixtures.override("heyreach", "/campaign/AddLeadsToCampaignV2", () => ok({}));
+    await planOutreachDay(s);
+    clock.advance(2 * MIN);
+    const attemptAt = clock.now();
+    expect((await sendOneConnection(s, "T-01")).status).not.toBe("failed");
+    const row = await statusOf(repo, "T-01");
+    expect(row).toMatchObject({ status: "not_sent" });
+    expect(row?.addAttemptedAt?.getTime()).toBe(attemptAt);
+    // HeyReach had queued it: the re-add reports the lead as updated, so it is sent.
+    fixtures.override("heyreach", "/campaign/AddLeadsToCampaignV2", () =>
+      ok({ addedLeadsCount: 0, updatedLeadsCount: 1, failedLeadsCount: 0 }),
+    );
+    clock.advance(24 * 60 * MIN);
+    await planOutreachDay(s);
+    clock.advance(2 * MIN);
+    expect((await sendOneConnection(s, "T-01")).status).toBe("sent");
+    expect((await statusOf(repo, "T-01"))?.requestSentAt?.getTime()).toBe(attemptAt);
+  });
+
   it("records the current time when a retry on a later day newly adds the lead", async () => {
     const { s, repo, clock } = await setup({ leads: 1 });
     await planOutreachDay(s);

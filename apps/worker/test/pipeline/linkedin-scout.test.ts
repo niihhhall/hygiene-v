@@ -501,6 +501,31 @@ describe("daily summary and trial end", () => {
     expect(health?.lastError?.startsWith(TRACKING_STOPPED_MARKER)).toBe(true);
   });
 
+  it("posts the tracking-stopped note on a later run when the first post fails", async () => {
+    const { s, repo, fixtures, steps, clock } = setup({
+      env: { HEYREACH_TRIAL_ENDS_ON: "2026-10-28" },
+    });
+    await withRow(repo, 1);
+    fixtures.override("slack", "/incoming-webhook", () => ({ status: 500, body: {} }));
+    expect((await runScout(s, steps, { summary: true })).stoppedBy).toBe("trial_ended");
+    const afterFail = await repo.getProviderHealth("heyreach:dry_run");
+    expect(afterFail?.state).toBe("exhausted");
+    expect(afterFail?.lastError?.startsWith(TRACKING_STOPPED_MARKER)).toBe(false);
+    fixtures.override("slack", "/incoming-webhook", () => ({ status: 200, body: "ok" }));
+    clock.advance(8 * HOUR);
+    expect((await runScout(s, steps, { summary: true })).stoppedBy).toBe("trial_ended");
+    clock.advance(8 * HOUR);
+    await runScout(s, steps, { summary: true });
+    // One failed post, one delivered retry, nothing on the third run.
+    expect(slackPosts(fixtures)).toEqual([
+      { kind: "tracking_stopped", leadId: null },
+      { kind: "tracking_stopped", leadId: null },
+    ]);
+    const health = await repo.getProviderHealth("heyreach:dry_run");
+    expect(health?.lastError?.startsWith(TRACKING_STOPPED_MARKER)).toBe(true);
+    expect(fixtures.calls.filter((c) => c.provider === "heyreach")).toHaveLength(0);
+  });
+
   it("stops tracking and posts one note when HeyReach refuses the key", async () => {
     const { s, repo, fixtures, steps } = setup();
     await withRow(repo, 1);

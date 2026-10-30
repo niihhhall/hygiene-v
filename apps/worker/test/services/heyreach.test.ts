@@ -217,11 +217,24 @@ describe("HeyReach adapter (live request shape)", () => {
     const { ctx } = live(f);
     expect(await getCampaign(cfg, ctx)).toEqual({ status: "", accountIds: [] });
     expect(await listAccounts(cfg, ctx)).toEqual([]);
-    expect(await getCampaignLeads(cfg, 0, 100, ctx)).toEqual({
-      items: [],
-      pageSize: 0,
-      totalCount: 0,
-    });
+  });
+
+  it("throws an unavailable error for an unreadable campaign leads page", async () => {
+    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, { items: "nope" })));
+    const { ctx } = live(f);
+    const error = await getCampaignLeads(cfg, 0, 100, ctx).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ResponseShapeError);
+    expect(classifyHeyReachError(error)?.kind).toBe("unavailable");
+  });
+
+  it("throws an unavailable error for an add answer without counts", async () => {
+    for (const body of [{}, { addedLeadsCount: "many" }, { updatedLeadsCount: null }]) {
+      const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, body)));
+      const { ctx } = live(f);
+      const error = await addLeadToCampaign(cfg, 1001, lead, ctx).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ResponseShapeError);
+      expect(classifyHeyReachError(error)?.kind).toBe("unavailable");
+    }
   });
 
   it("throws an unavailable error for an unreadable IsConnection answer", async () => {

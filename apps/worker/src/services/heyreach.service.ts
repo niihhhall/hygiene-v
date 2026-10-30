@@ -77,9 +77,10 @@ const IsConnectionSchema = z.object({ isConnection: lenientBoolean }).loose();
 
 const AddLeadsSchema = z
   .object({
-    addedLeadsCount: lenientNumber.nullish().transform((v) => v ?? 0),
-    updatedLeadsCount: lenientNumber.nullish().transform((v) => v ?? 0),
-    failedLeadsCount: lenientNumber.nullish().transform((v) => v ?? 0),
+    // At least one count must be present (checked in addLeadToCampaign); a missing one is 0.
+    addedLeadsCount: lenientNumber.nullish(),
+    updatedLeadsCount: lenientNumber.nullish(),
+    failedLeadsCount: lenientNumber.nullish(),
   })
   .loose();
 
@@ -282,13 +283,21 @@ export async function addLeadToCampaign(
     cacheTtlMs: 0,
   });
   const parsed = AddLeadsSchema.safeParse(res.body);
-  return parsed.success
-    ? {
-        addedLeadsCount: parsed.data.addedLeadsCount,
-        updatedLeadsCount: parsed.data.updatedLeadsCount,
-        failedLeadsCount: parsed.data.failedLeadsCount,
-      }
-    : { addedLeadsCount: 0, updatedLeadsCount: 0, failedLeadsCount: 0 };
+  // An unreadable answer (or one with no counts at all) is not "0 added": HeyReach may have
+  // queued the lead. Throw so the caller stops the day and the next attempt reconciles it
+  // (a re-add then reports the lead as updated).
+  if (
+    !parsed.success ||
+    (parsed.data.addedLeadsCount == null &&
+      parsed.data.updatedLeadsCount == null &&
+      parsed.data.failedLeadsCount == null)
+  )
+    throw new ResponseShapeError("heyreach", "unreadable add-leads answer");
+  return {
+    addedLeadsCount: parsed.data.addedLeadsCount ?? 0,
+    updatedLeadsCount: parsed.data.updatedLeadsCount ?? 0,
+    failedLeadsCount: parsed.data.failedLeadsCount ?? 0,
+  };
 }
 
 /** One page of the campaign's leads with their connection and error state. */
@@ -310,7 +319,8 @@ export async function getCampaignLeads(
     cacheTtlMs: 0,
   });
   const page = CampaignLeadsPageSchema.safeParse(res.body);
-  if (!page.success) return { items: [], pageSize: 0, totalCount: 0 };
+  // Fail closed like IsConnection: an empty page would end the scan without a word.
+  if (!page.success) throw new ResponseShapeError("heyreach", "unreadable campaign leads page");
   const raw = page.data.items ?? [];
   const items = raw.flatMap((item) => {
     const l = CampaignLeadSchema.safeParse(item);
