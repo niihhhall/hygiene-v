@@ -16,7 +16,7 @@ import {
   type CallMeter,
 } from "../helpers/call-budget";
 import { FakeClock } from "../helpers/fake-clock";
-import { addLead, CountingFixtures, fixtureUrl, ok, seeded } from "../helpers/outreach";
+import { addLead, CountingFixtures, ok, seeded } from "../helpers/outreach";
 import { normalizedLead } from "../helpers/fixtures";
 import { runAirtableImport } from "../../src/pipeline/airtable-import";
 import { runLinkedInVerifyDay, VERIFY_MAX_POLLS } from "../../src/pipeline/linkedin-verify";
@@ -72,11 +72,16 @@ async function setup(opts: { leads: number; ownerMarks: number; pendingSent?: nu
     }),
   );
   const repo = meteredRepo(raw, meter);
-  const s = buildOutreachServices(parseEnv({ LINKEDIN_DAILY_LIMIT: "20" }), repo, noopLogger, {
-    clock,
-    fixtures: meteredFixtures(fixtures, meter),
-    random: seeded(3),
-  });
+  const s = buildOutreachServices(
+    parseEnv({ LINKEDIN_DAILY_LIMIT: "20", LINKEDIN_SEND_WEEKENDS: "true" }),
+    repo,
+    noopLogger,
+    {
+      clock,
+      fixtures: meteredFixtures(fixtures, meter),
+      random: seeded(3),
+    },
+  );
   const steps = meteredSteps(meter, (at) => {
     const ms = Date.parse(at) - clock.now();
     if (ms > 0) clock.advance(ms);
@@ -93,16 +98,18 @@ describe("free-plan call budget per step", () => {
   });
 
   it("a scout run with 60 pending requests stays under budget in every step", async () => {
-    const { s, steps, clock } = await setup({ leads: 70, ownerMarks: 20 });
-    await runOutreachDay(s, steps);
-    clock.advance(24 * 60 * 60 * 1000);
-    await runOutreachDay(s, steps);
-    clock.advance(24 * 60 * 60 * 1000);
-    await runOutreachDay(s, steps);
+    const { s, steps, clock } = await setup({ leads: 80, ownerMarks: 20 });
+    const day = 24 * 60 * 60 * 1000;
+    for (let d = 0; d < 3; d++) {
+      // Each run starts at 08:59 New York (Thursday, Friday, Saturday).
+      clock.advance(THU_0859 + d * day - clock.now());
+      await runOutreachDay(s, steps);
+    }
     steps.perStep.clear();
-    await runScout(s, steps, { summary: true });
+    const summary = await runScout(s, steps, { summary: true });
+    // 60 sent over three days (Saturday included) plus the 20 owner marks.
+    expect(summary.checked).toBe(80);
     expect(overBudget(steps.perStep)).toEqual([]);
-    expect(fixtureUrl(1)).toContain("fixture-lead-1");
   });
 });
 
