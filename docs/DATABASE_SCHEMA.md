@@ -165,7 +165,7 @@ with `tracking stopped, owner notified` means the one Slack note was already pos
 
 ## linkedin_outreach (+)
 
-LinkedIn connection requests (ADR 0004, M9; migration `0001_clever_tag.sql`). One row per
+LinkedIn connection requests (ADR 0004, M9; migrations `0001_clever_tag.sql` and `0002_confused_frightful_four.sql` for `pending_since`). One row per
 lead and mode, so dry-run rows never mix with live rows. Kept apart from `leads`, so the
 hygiene sync cannot change it.
 
@@ -181,12 +181,13 @@ hygiene sync cannot change it.
 | planned_for | timestamptz | Planned send time |
 | add_attempted_at | timestamptz | Set right before the HeyReach add, so a retried add counts as `sent` |
 | request_sent_at | timestamptz | Add time, refined by the `CONNECTION_REQUEST_SENT` webhook. Counts toward the daily limit |
+| pending_since | timestamptz | When the row became `sent` or `sent_manually`. The 21-day expiry of a `sent_manually` row counts from here |
 | accepted_at | timestamptz | When the request was accepted |
-| alerted_at | timestamptz | When the one Slack acceptance alert was posted |
+| alerted_at | timestamptz | Claimed in one conditional update right before the one Slack acceptance alert is posted; accepted rows without it are alerted by the next scout run |
 | last_checked_at | timestamptz | Last IsConnection check by the scout |
 | detail | text | Last HeyReach message or reason, no names |
 | airtable_sync_status | text NOT NULL DEFAULT `pending` | `pending, synced, failed` for the outreach fields |
-| created_at / updated_at | timestamptz NOT NULL | `sent_manually` rows expire 21 days after `created_at` |
+| created_at / updated_at | timestamptz NOT NULL | `created_at` is only the expiry fallback for `sent_manually` rows written before `pending_since` existed |
 
 Indexes: unique `(lead_id, mode)`, `(mode, status)`, `(mode, request_sent_at)`.
 

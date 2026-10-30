@@ -54,8 +54,15 @@ LinkedIn profile. This is the first time the system reaches out to a person.
   day in the send zone; `exhausted` for trial end or auth failure).
 - **Scout.** Twice a day (08:00 and 16:00 in the send zone, every day) plus HeyReach webhooks:
   marks acceptances, expires requests after 21 days, posts each acceptance to Slack once and
-  a daily summary at 16:00. An acceptance is one atomic conditional update, so only one caller
-  posts the Slack alert.
+  a daily summary at 16:00. An acceptance is one atomic conditional update, and the alert
+  claims `alerted_at` in a second one before posting, so only one caller posts the Slack
+  alert. An accepted row whose alert never went out (a step failed in between) is alerted by
+  a retried webhook or the next scout run. A `sent_manually` row expires 21 days after it
+  became `sent_manually` (`pending_since`), not after the row was created.
+- **Planning and owner marks.** Before writing `scheduled`, the planner takes over the
+  owner's `sent_manually` marks from Airtable, so a mark is never overwritten. If they cannot
+  be read, nothing is planned that day (`airtable_unavailable`). Rows already scheduled for
+  today (from a planning attempt that failed before returning) are planned again first.
 - **Webhook.** `POST /webhooks/heyreach?token=<HEYREACH_WEBHOOK_SECRET>`, outside the bearer
   middleware, fails closed, token compared in constant time, body parsed leniently.
 - **Slack** is an optional incoming webhook. Dry run and tests never post; messages outside

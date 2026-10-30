@@ -125,6 +125,7 @@ export type OutreachPatch = Partial<
     | "plannedFor"
     | "addAttemptedAt"
     | "requestSentAt"
+    | "pendingSince"
     | "acceptedAt"
     | "alertedAt"
     | "lastCheckedAt"
@@ -158,6 +159,15 @@ export interface Repository {
     mode: OutreachMode,
     from: readonly LiRequestStatus[],
     patch: OutreachPatch,
+  ): Promise<LinkedinOutreachRow | null>;
+  /**
+   * Sets `alerted_at` on an `accepted` row that has none, in one atomic conditional update.
+   * Returns the row, or null when it is not accepted or already alerted (one alert only).
+   */
+  claimOutreachAlert(
+    leadUuid: string,
+    mode: OutreachMode,
+    at: Date,
   ): Promise<LinkedinOutreachRow | null>;
   /** Rows in any of `statuses`, oldest first (created_at, then id). */
   listOutreachByStatus(

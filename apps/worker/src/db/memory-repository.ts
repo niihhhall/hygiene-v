@@ -507,6 +507,7 @@ export class MemoryRepository implements Repository {
       plannedFor: null,
       addAttemptedAt: null,
       requestSentAt: null,
+      pendingSince: null,
       acceptedAt: null,
       alertedAt: null,
       lastCheckedAt: null,
@@ -537,6 +538,19 @@ export class MemoryRepository implements Repository {
       hold: existing.hold || hold === true,
       updatedAt: this.stamp(),
     };
+    this.outreach.set(existing.id, updated);
+    return Promise.resolve({ ...updated });
+  }
+
+  claimOutreachAlert(
+    leadUuid: string,
+    mode: OutreachMode,
+    at: Date,
+  ): Promise<LinkedinOutreachRow | null> {
+    const existing = this.findOutreach(leadUuid, mode);
+    if (existing?.status !== "accepted" || existing.alertedAt !== null)
+      return Promise.resolve(null);
+    const updated: LinkedinOutreachRow = { ...existing, alertedAt: at, updatedAt: this.stamp() };
     this.outreach.set(existing.id, updated);
     return Promise.resolve({ ...updated });
   }

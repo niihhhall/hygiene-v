@@ -15,6 +15,8 @@ export interface OutreachLeadView {
   nextAction: string | null;
   linkedinStatus: string;
   linkedinUrl: string | null;
+  airtableSyncStatus: string;
+  airtableRecordId: string | null;
 }
 
 export interface OutreachRowView {
@@ -24,7 +26,8 @@ export interface OutreachRowView {
 
 /**
  * A lead may be planned when hygiene says `ready_for_phase_2`, its LinkedIn profile is live,
- * it has a URL, and it has no outreach row yet or a `not_sent` row without an owner hold.
+ * it has a URL, it is synced to Airtable (where the owner's switch is read), and it has no
+ * outreach row yet or a `not_sent` row without an owner hold.
  */
 export function isEligibleForOutreach(
   lead: OutreachLeadView,
@@ -33,6 +36,7 @@ export function isEligibleForOutreach(
   if (lead.nextAction !== "ready_for_phase_2") return false;
   if (lead.linkedinStatus !== "linkedin_live") return false;
   if (lead.linkedinUrl === null || lead.linkedinUrl.trim() === "") return false;
+  if (lead.airtableSyncStatus !== "synced" || lead.airtableRecordId === null) return false;
   if (row === null) return true;
   return row.status === "not_sent" && !row.hold;
 }
@@ -83,7 +87,9 @@ export type OutreachStopReason =
   | "daily_limit"
   | "campaign_not_running"
   | "account_warning"
-  | "heyreach_unavailable";
+  | "heyreach_unavailable"
+  /** The owner's sent_manually marks could not be read, so nothing is planned today. */
+  | "airtable_unavailable";
 
 export interface ProviderHealthView {
   state: string;
@@ -213,13 +219,16 @@ export function accountWarning(account: AccountView): boolean {
 export interface PendingRowView {
   status: string;
   requestSentAt: Date | null;
+  pendingSince: Date | null;
   createdAt: Date;
 }
 
 /**
  * A request with no answer after `days` (HeyReach withdraws it after 21 days). `sent` rows
  * count from the request time; `sent_manually` rows have no known send time, so they count
- * from when we first recorded them.
+ * from when the row became `sent_manually` (`pendingSince`). The row's creation time can be
+ * much older (a lead planned weeks earlier), so it is only the fallback for rows written
+ * before `pendingSince` existed.
  */
 export function isPendingExpired(
   row: PendingRowView,
@@ -228,7 +237,7 @@ export function isPendingExpired(
 ): boolean {
   let since: Date | null;
   if (row.status === "sent") since = row.requestSentAt;
-  else if (row.status === "sent_manually") since = row.createdAt;
+  else if (row.status === "sent_manually") since = row.pendingSince ?? row.createdAt;
   else return false;
   if (since === null) return false;
   return nowMs - since.getTime() >= days * DAY_MS;

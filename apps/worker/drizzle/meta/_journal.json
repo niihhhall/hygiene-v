@@ -15,6 +15,13 @@
       "when": 1793296009605,
       "tag": "0001_clever_tag",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793335968843,
+      "tag": "0002_confused_frightful_four",
+      "breakpoints": true
     }
   ]
 }

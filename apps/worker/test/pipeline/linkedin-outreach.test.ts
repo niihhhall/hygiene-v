@@ -307,6 +307,41 @@ describe("owner switch and requests already sent", () => {
     clock.advance(2 * MIN);
     expect((await sendOneConnection(s, "T-01")).status).toBe("sent_manually");
     expect((await sendOneConnection(s, "T-02")).status).toBe("sent");
+    // The retried add went out at the first attempt, so that is the send time.
+    const retried = await statusOf(repo, "T-02");
+    expect(retried?.requestSentAt?.getTime()).toBe(THU_0859 - 60 * MIN);
+    expect(retried?.pendingSince?.getTime()).toBe(THU_0859 - 60 * MIN);
+  });
+
+  it("takes over an owner sent_manually mark before planning, so it is never overwritten", async () => {
+    const { s, repo, steps, fixtures } = await setup({ leads: 2 });
+    fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () =>
+      ok({ records: [{ fields: { lead_id: "T-01" } }] }),
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-02"]);
+    expect(await statusOf(repo, "T-01")).toMatchObject({ status: "sent_manually", hold: false });
+    expect(airtableWrites(fixtures).filter((w) => w.leadId === "T-01")).toEqual([
+      { leadId: "T-01", status: "sent_manually" },
+    ]);
+    const t01 = JSON.stringify((await repo.getLeadByLeadId("T-01"))?.linkedinUrl ?? "");
+    expect(
+      fixtures
+        .of("/campaign/AddLeadsToCampaignV2")
+        .some((c) => JSON.stringify(c.payload).includes(t01)),
+    ).toBe(false);
+  });
+
+  it("plans nothing when the owner's sent_manually marks cannot be read", async () => {
+    const { s, repo, steps, fixtures } = await setup({ leads: 2 });
+    fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () => ({
+      status: 503,
+      body: {},
+    }));
+    const summary = await runOutreachDay(s, steps);
+    expect(summary).toMatchObject({ planned: 0, sent: 0, stoppedBy: "airtable_unavailable" });
+    expect(airtableWrites(fixtures)).toEqual([]);
+    expect(await statusOf(repo, "T-01")).toBeNull();
   });
 
   it("puts the lead back without a hold when the Airtable read fails", async () => {
@@ -453,6 +488,16 @@ describe("hard stops send nothing", () => {
     const plan = await planOutreachDay(s);
     expect(plan.slots).toHaveLength(2);
     expect((await statusOf(repo, "T-01"))?.planDay).toBe("2026-11-02");
+  });
+
+  it("a retried plan step sends the rows an earlier failed attempt scheduled for today", async () => {
+    const { s, repo, steps, fixtures } = await setup({ leads: 2 });
+    // An earlier attempt of plan-day scheduled both rows, then failed before returning.
+    await planOutreachDay(s);
+    expect((await statusOf(repo, "T-01"))?.status).toBe("scheduled");
+    const summary = await runOutreachDay(s, steps);
+    expect(summary).toMatchObject({ planned: 2, sent: 2, reset: 0, stoppedBy: null });
+    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
   });
 
   it("skips a slot whose lead is no longer ready", async () => {

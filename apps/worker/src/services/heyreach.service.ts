@@ -155,37 +155,54 @@ export async function getCampaign(
   };
 }
 
-/** LinkedIn sender accounts with their health flags. Unparseable items are skipped. */
+/** Accounts per GetAll page (the documented maximum). */
+export const ACCOUNTS_PAGE_SIZE = 100;
+/** Most GetAll pages read, so a bad totalCount cannot loop for long. */
+export const ACCOUNTS_MAX_PAGES = 10;
+
+/**
+ * LinkedIn sender accounts with their health flags, reading pages of 100 until a short
+ * page, `totalCount`, or ACCOUNTS_MAX_PAGES. Unparseable items are skipped.
+ */
 export async function listAccounts(
   cfg: HeyReachConfig,
   ctx: CallContext,
 ): Promise<HeyReachAccount[]> {
-  const body = { offset: 0, keyword: "", limit: 100 };
-  const res = await callProvider(ctx, {
-    provider: "heyreach",
-    endpoint: "/li_account/GetAll",
-    method: "POST",
-    url: `${HEYREACH_BASE_URL}/li_account/GetAll`,
-    headers: headers(cfg),
-    body,
-    payload: body,
-    cacheTtlMs: 0,
-  });
-  const page = AccountsPageSchema.safeParse(res.body);
-  if (!page.success) return [];
-  return (page.data.items ?? []).flatMap((item) => {
-    const a = AccountSchema.safeParse(item);
-    return a.success && Number.isFinite(a.data.id)
-      ? [
-          {
-            id: a.data.id,
-            authIsValid: a.data.authIsValid,
-            connectionRequestCooldown: a.data.connectionRequestCooldown,
-            isActive: a.data.isActive,
-          },
-        ]
-      : [];
-  });
+  const accounts: HeyReachAccount[] = [];
+  for (let p = 0; p < ACCOUNTS_MAX_PAGES; p++) {
+    const body = { offset: p * ACCOUNTS_PAGE_SIZE, keyword: "", limit: ACCOUNTS_PAGE_SIZE };
+    const res = await callProvider(ctx, {
+      provider: "heyreach",
+      endpoint: "/li_account/GetAll",
+      method: "POST",
+      url: `${HEYREACH_BASE_URL}/li_account/GetAll`,
+      headers: headers(cfg),
+      body,
+      payload: body,
+      cacheTtlMs: 0,
+    });
+    const page = AccountsPageSchema.safeParse(res.body);
+    if (!page.success) break;
+    const items = page.data.items ?? [];
+    for (const item of items) {
+      const a = AccountSchema.safeParse(item);
+      if (a.success && Number.isFinite(a.data.id))
+        accounts.push({
+          id: a.data.id,
+          authIsValid: a.data.authIsValid,
+          connectionRequestCooldown: a.data.connectionRequestCooldown,
+          isActive: a.data.isActive,
+        });
+    }
+    const seen = (p + 1) * ACCOUNTS_PAGE_SIZE;
+    const total = page.data.totalCount;
+    if (
+      items.length < ACCOUNTS_PAGE_SIZE ||
+      (total !== null && total !== undefined && seen >= total)
+    )
+      break;
+  }
+  return accounts;
 }
 
 /** True when the sender and the profile are already connected on LinkedIn. */

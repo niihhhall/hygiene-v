@@ -543,6 +543,22 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     return row ?? null;
   }
 
+  async claimOutreachAlert(leadUuid: string, mode: OutreachMode, at: Date) {
+    const [row] = await this.db
+      .update(linkedinOutreach)
+      .set({ alertedAt: at, updatedAt: new Date() })
+      .where(
+        and(
+          eq(linkedinOutreach.leadId, leadUuid),
+          eq(linkedinOutreach.mode, mode),
+          eq(linkedinOutreach.status, "accepted"),
+          isNull(linkedinOutreach.alertedAt),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
   async listOutreachByStatus(
     mode: OutreachMode,
     statuses: readonly LiRequestStatus[],

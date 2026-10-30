@@ -1,0 +1,1 @@
+ALTER TABLE "linkedin_outreach" ADD COLUMN "pending_since" timestamp with time zone;

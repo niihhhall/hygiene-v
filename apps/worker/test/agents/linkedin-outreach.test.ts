@@ -35,6 +35,8 @@ const readyLead: OutreachLeadView = {
   nextAction: "ready_for_phase_2",
   linkedinStatus: "linkedin_live",
   linkedinUrl: "https://www.linkedin.com/in/fixture-lead-1",
+  airtableSyncStatus: "synced",
+  airtableRecordId: "rec_fixture_1",
 };
 
 describe("isEligibleForOutreach", () => {
@@ -50,6 +52,9 @@ describe("isEligibleForOutreach", () => {
     ["not live", { ...readyLead, linkedinStatus: "linkedin_unknown" }],
     ["no URL", { ...readyLead, linkedinUrl: null }],
     ["blank URL", { ...readyLead, linkedinUrl: "  " }],
+    ["not synced to Airtable", { ...readyLead, airtableSyncStatus: "pending" }],
+    ["failed to sync to Airtable", { ...readyLead, airtableSyncStatus: "failed" }],
+    ["without an Airtable record id", { ...readyLead, airtableRecordId: null }],
   ])("rejects a lead that is %s", (_label, lead) => {
     expect(isEligibleForOutreach(lead, null)).toBe(false);
   });
@@ -244,26 +249,48 @@ describe("isPendingExpired", () => {
     const sent = (ago: number) => ({
       status: "sent",
       requestSentAt: new Date(nowMs - ago),
+      pendingSince: null,
       createdAt,
     });
     expect(isPendingExpired(sent(21 * DAY + HOUR), nowMs)).toBe(true);
     expect(isPendingExpired(sent(20 * DAY), nowMs)).toBe(false);
-    expect(isPendingExpired({ status: "sent", requestSentAt: null, createdAt }, nowMs)).toBe(false);
+    expect(
+      isPendingExpired(
+        { status: "sent", requestSentAt: null, pendingSince: null, createdAt },
+        nowMs,
+      ),
+    ).toBe(false);
   });
 
-  it("counts sent_manually rows from when they were recorded", () => {
+  it("counts sent_manually rows from when they became sent_manually, not row creation", () => {
     const row = { status: "sent_manually", requestSentAt: null };
-    expect(isPendingExpired({ ...row, createdAt: new Date(nowMs - 22 * DAY) }, nowMs)).toBe(true);
-    expect(isPendingExpired({ ...row, createdAt: new Date(nowMs - 2 * DAY) }, nowMs)).toBe(false);
+    // A row created 30 days ago (planned earlier) and marked by hand 2 days ago is not expired.
+    expect(
+      isPendingExpired({ ...row, pendingSince: new Date(nowMs - 2 * DAY), createdAt }, nowMs),
+    ).toBe(false);
+    expect(
+      isPendingExpired({ ...row, pendingSince: new Date(nowMs - 22 * DAY), createdAt }, nowMs),
+    ).toBe(true);
+    // Older rows without pendingSince fall back to creation time.
+    const legacy = { ...row, pendingSince: null };
+    expect(isPendingExpired({ ...legacy, createdAt: new Date(nowMs - 22 * DAY) }, nowMs)).toBe(
+      true,
+    );
+    expect(isPendingExpired({ ...legacy, createdAt: new Date(nowMs - 2 * DAY) }, nowMs)).toBe(
+      false,
+    );
   });
 
   it("never expires other statuses and honors a custom day count", () => {
     expect(
-      isPendingExpired({ status: "accepted", requestSentAt: createdAt, createdAt }, nowMs),
+      isPendingExpired(
+        { status: "accepted", requestSentAt: createdAt, pendingSince: null, createdAt },
+        nowMs,
+      ),
     ).toBe(false);
     expect(
       isPendingExpired(
-        { status: "sent", requestSentAt: new Date(nowMs - 3 * DAY), createdAt },
+        { status: "sent", requestSentAt: new Date(nowMs - 3 * DAY), pendingSince: null, createdAt },
         nowMs,
         2,
       ),

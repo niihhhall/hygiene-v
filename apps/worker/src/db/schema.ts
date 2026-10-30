@@ -230,6 +230,8 @@ export const linkedinOutreach = pgTable(
     plannedFor: ts("planned_for"),
     addAttemptedAt: ts("add_attempted_at"),
     requestSentAt: ts("request_sent_at"),
+    /** When the row became sent or sent_manually; the 21-day expiry counts from here. */
+    pendingSince: ts("pending_since"),
     acceptedAt: ts("accepted_at"),
     alertedAt: ts("alerted_at"),
     lastCheckedAt: ts("last_checked_at"),

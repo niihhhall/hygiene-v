@@ -584,6 +584,29 @@ describe.each(implementations)("%s", (_name, impl) => {
       expect(dry).not.toContain("E-01");
     });
 
+    it("claims an acceptance alert once, and only for accepted rows", async () => {
+      const lead = await readyLead("A-1");
+      const at = new Date("2026-11-02T15:00:00Z");
+      expect(await repo.claimOutreachAlert(lead.id, "live", at)).toBeNull();
+      await repo.upsertOutreach(lead.id, "live", { status: "sent" });
+      expect(await repo.claimOutreachAlert(lead.id, "live", at)).toBeNull();
+      await repo.upsertOutreach(lead.id, "live", { status: "accepted" });
+      expect(await repo.claimOutreachAlert(lead.id, "dry_run", at)).toBeNull();
+      expect(await repo.claimOutreachAlert(lead.id, "live", at)).toMatchObject({ alertedAt: at });
+      expect(await repo.claimOutreachAlert(lead.id, "live", new Date())).toBeNull();
+      expect((await repo.getOutreach(lead.id, "live"))?.alertedAt).toEqual(at);
+    });
+
+    it("stores pending_since", async () => {
+      const lead = await readyLead("P-1");
+      const at = new Date("2026-11-02T15:00:00Z");
+      expect((await repo.upsertOutreach(lead.id, "live", {})).pendingSince).toBeNull();
+      expect(
+        (await repo.upsertOutreach(lead.id, "live", { status: "sent_manually", pendingSince: at }))
+          .pendingSince,
+      ).toEqual(at);
+    });
+
     it("lists rows by status, counts sends since a time and counts per status", async () => {
       const a = await readyLead("C-1");
       const b = await readyLead("C-2");

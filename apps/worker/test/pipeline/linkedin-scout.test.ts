@@ -56,6 +56,9 @@ async function withRow(
   await repo.upsertOutreach(lead.id, "dry_run", {
     status,
     requestSentAt: status === "sent" ? new Date(sentAt) : null,
+    pendingSince: status === "sent" || status === "sent_manually" ? new Date(sentAt) : null,
+    // Seeded acceptances were already alerted; tests of the missed-alert sweep clear this.
+    alertedAt: status === "accepted" ? new Date(sentAt) : null,
   });
   return lead;
 }
@@ -133,6 +136,26 @@ describe("scout: twice-daily connection check", () => {
     expect(summary).toMatchObject({ checked: 0, stoppedBy: null });
     expect(fixtures.of("/MyNetwork/IsConnection")).toHaveLength(1);
     expect(await rowOf(repo, 1)).toMatchObject({ status: "sent" });
+  });
+
+  it("keeps polling a lead marked sent_manually today even if its row is weeks old", async () => {
+    const { s, repo, fixtures, steps, clock } = setup({ start: THU_1600 - 30 * DAY });
+    // The row was created 30 days ago (planned, then put back) and never sent.
+    await withRow(repo, 1, "not_sent");
+    clock.advance(30 * DAY);
+    fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () =>
+      ok({ records: [{ fields: { lead_id: "T-01" } }] }),
+    );
+    const first = await runScout(s, steps, { summary: false });
+    expect(first).toMatchObject({ imported: 1, expired: 0 });
+    const row = await rowOf(repo, 1);
+    expect(row).toMatchObject({ status: "sent_manually" });
+    expect(row?.pendingSince?.getTime()).toBe(THU_1600);
+    // A later acceptance is still found.
+    fixtures.overrides.delete("airtable /v0/{base}/{table}/sent-manually");
+    await connected(fixtures, 1);
+    clock.advance(16 * HOUR);
+    expect((await runScout(s, steps, { summary: false })).accepted).toBe(1);
   });
 
   it("checks pending rows in chunks of 25", async () => {
@@ -259,6 +282,55 @@ describe("scout: owner marks and campaign leads", () => {
     expect(health?.state).toBe("cooling_down");
     expect(health?.cooldownUntil?.toISOString()).toBe("2026-10-30T04:00:00.000Z");
     expect(await rowOf(repo, 1)).toMatchObject({ status: "sent" });
+  });
+
+  it("keeps the auth stop when a later campaign page is refused after an account warning", async () => {
+    const { s, repo, fixtures, steps } = setup();
+    await withRow(repo, 1);
+    let page = 0;
+    fixtures.override("heyreach", "/campaign/GetLeadsFromCampaign", () => {
+      page++;
+      if (page > 1) return { status: 401, body: {} };
+      const items = Array.from({ length: 100 }, (_, i) => ({
+        profileUrl:
+          i === 0 ? fixtureUrl(1) : `https://www.linkedin.com/in/fixture-other-${String(i)}`,
+        leadCampaignStatus: "Failed",
+        errorCode: i === 0 ? "AccountUnderReview" : null,
+      }));
+      return ok({ items, totalCount: 300 });
+    });
+    const summary = await runScout(s, steps, { summary: false });
+    expect(summary).toMatchObject({ accountWarning: true, stoppedBy: "heyreach_auth" });
+    expect((await repo.getProviderHealth("heyreach:dry_run"))?.state).toBe("exhausted");
+    expect(slackPosts(fixtures)).toEqual([{ kind: "tracking_stopped", leadId: null }]);
+  });
+});
+
+describe("missed acceptance alerts", () => {
+  it("the scout posts the alert for an accepted lead that never got one, only once", async () => {
+    const { s, repo, fixtures, steps } = setup();
+    const lead = await withRow(repo, 1, "accepted");
+    await repo.upsertOutreach(lead.id, "dry_run", { alertedAt: null });
+    const first = await runScout(s, steps, { summary: false });
+    expect(first.alerts).toBe(1);
+    expect((await rowOf(repo, 1))?.alertedAt).not.toBeNull();
+    await runScout(s, steps, { summary: false });
+    expect(slackPosts(fixtures)).toEqual([{ kind: "acceptance", leadId: "T-01" }]);
+  });
+
+  it("a retried webhook posts the alert the first attempt never sent", async () => {
+    const { s, repo, fixtures, steps } = setup();
+    const lead = await withRow(repo, 1, "accepted");
+    // First attempt accepted the row, then failed before its alert step.
+    await repo.upsertOutreach(lead.id, "dry_run", { alertedAt: null });
+    const event = { ...accepted, profileUrl: fixtureUrl(1) };
+    expect(await handleHeyReachEvent(s, steps, event)).toMatchObject({
+      outcome: "duplicate",
+      alerted: true,
+    });
+    expect(await handleHeyReachEvent(s, steps, event)).toMatchObject({ alerted: false });
+    await runScout(s, steps, { summary: false });
+    expect(slackPosts(fixtures)).toHaveLength(1);
   });
 });
 

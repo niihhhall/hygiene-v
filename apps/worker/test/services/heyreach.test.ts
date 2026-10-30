@@ -11,6 +11,7 @@ import {
   getCampaignLeads,
   isConnection,
   listAccounts,
+  ACCOUNTS_MAX_PAGES,
   profileHash,
 } from "../../src/services/heyreach.service";
 import type { CallContext } from "../../src/services/provider-client";
@@ -88,6 +89,41 @@ describe("HeyReach adapter (live request shape)", () => {
     const { url, init } = callOf(f);
     expect(url).toBe(`${HEYREACH_BASE_URL}/li_account/GetAll`);
     expect(JSON.parse(init.body as string)).toEqual({ offset: 0, keyword: "", limit: 100 });
+  });
+
+  it("reads every page of accounts, so a sender past the first 100 is found", async () => {
+    const page = (offset: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        id: 2000 + offset + i,
+        authIsValid: true,
+        connectionRequestCooldown: false,
+        isActive: true,
+      }));
+    const f = vi.fn<typeof fetch>((_url, init) => {
+      const { offset } = JSON.parse(init?.body as string) as { offset: number };
+      return Promise.resolve(
+        json(200, { totalCount: 150, items: page(offset, offset === 0 ? 100 : 50) }),
+      );
+    });
+    const { ctx } = live(f);
+    const accounts = await listAccounts(cfg, ctx);
+    expect(accounts).toHaveLength(150);
+    expect(accounts.some((a) => a.id === 2120)).toBe(true);
+    expect(f).toHaveBeenCalledTimes(2);
+    const offsets = f.mock.calls.map(
+      (c) => (JSON.parse(c[1]?.body as string) as { offset: number }).offset,
+    );
+    expect(offsets).toEqual([0, 100]);
+  });
+
+  it("stops reading accounts after the page cap even if totalCount says more", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, authIsValid: true }));
+    const f = vi.fn<typeof fetch>(() =>
+      Promise.resolve(json(200, { totalCount: 1_000_000, items: full })),
+    );
+    const { ctx } = live(f);
+    await listAccounts(cfg, ctx);
+    expect(f).toHaveBeenCalledTimes(ACCOUNTS_MAX_PAGES);
   });
 
   it("asks IsConnection with the sender and profile URL only, and stores no URL", async () => {
