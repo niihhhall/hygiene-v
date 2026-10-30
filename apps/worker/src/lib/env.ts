@@ -120,6 +120,8 @@ const RawEnvSchema = z.object({
     .string()
     .default("America/New_York")
     .refine(isValidTimeZone, "must be an IANA time zone, e.g. America/New_York"),
+  /** Owner's choice: true also sends on Saturday and Sunday. Default is Monday to Friday. */
+  LINKEDIN_SEND_WEEKENDS: flag,
   HEYREACH_API_KEY: optionalSecret,
   /** Shared secret in the HeyReach webhook URL (`?token=`); HeyReach documents no signing. */
   HEYREACH_WEBHOOK_SECRET: optionalSecret,

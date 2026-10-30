@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isWeekday, windowFor, zonedParts, zonedToUtc } from "../../src/lib/timezone";
+import { isSendDay, isWeekday, windowFor, zonedParts, zonedToUtc } from "../../src/lib/timezone";
 
 const NY = "America/New_York";
 const at = (iso: string) => Date.parse(iso);
@@ -61,5 +61,17 @@ describe("isWeekday", () => {
     expect(isWeekday(at("2026-10-31T14:00:00Z"), NY)).toBe(false);
     expect(isWeekday(at("2026-11-01T14:00:00Z"), NY)).toBe(false);
     expect(isWeekday(at("2026-11-02T14:00:00Z"), NY)).toBe(true);
+  });
+});
+
+describe("isSendDay", () => {
+  it("skips Saturday and Sunday unless weekends are on", () => {
+    const saturday = at("2026-10-31T14:00:00Z");
+    const sunday = at("2026-11-01T14:00:00Z");
+    expect(isSendDay(saturday, NY, false)).toBe(false);
+    expect(isSendDay(sunday, NY, false)).toBe(false);
+    expect(isSendDay(saturday, NY, true)).toBe(true);
+    expect(isSendDay(sunday, NY, true)).toBe(true);
+    expect(isSendDay(at("2026-11-02T14:00:00Z"), NY, false)).toBe(true);
   });
 });

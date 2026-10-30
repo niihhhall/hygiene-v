@@ -1,5 +1,5 @@
 /**
- * Weekday LinkedIn outreach run (ADR 0004, MARKEYE-148). A cron at the start of the send
+ * Daily LinkedIn outreach run (ADR 0004, MARKEYE-148), weekdays or every day. A cron at the start of the send
  * window, in the send zone, plans the day and then sleeps until each planned slot with
  * `step.sleepUntil` (at most 4 hours, far under Inngest's limit). Every send is its own
  * memoized step, so a retry never repeats a finished send.
@@ -38,12 +38,16 @@ export function inngestOutreachSteps(step: OutreachStepTools): OutreachSteps {
   };
 }
 
-/** Monday to Friday at the window start in the send zone, e.g. `TZ=America/New_York 0 9 * * 1-5`. */
+/**
+ * Window start in the send zone on each send day: Monday to Friday
+ * (`TZ=America/New_York 0 9 * * 1-5`), or every day when LINKEDIN_SEND_WEEKENDS is on.
+ */
 export function outreachCron(env: AppEnv): string {
   const minutes = env.LINKEDIN_SEND_WINDOW.startMinutes;
   const hour = Math.floor(minutes / 60);
   const minute = minutes % 60;
-  return `TZ=${env.LINKEDIN_SEND_TIMEZONE} ${String(minute)} ${String(hour)} * * 1-5`;
+  const days = env.LINKEDIN_SEND_WEEKENDS ? "*" : "1-5";
+  return `TZ=${env.LINKEDIN_SEND_TIMEZONE} ${String(minute)} ${String(hour)} * * ${days}`;
 }
 
 export function createLinkedinOutreachDay(

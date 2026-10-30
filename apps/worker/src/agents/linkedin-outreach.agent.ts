@@ -104,7 +104,7 @@ export interface DayStopInput {
   today: string;
   health: ProviderHealthView | null;
   nowMs: number;
-  /** Inside the send window on a weekday. */
+  /** Inside the send window on a send day (weekdays, or every day with weekends on). */
   inWindow: boolean;
   sentToday: number;
   limit: number;

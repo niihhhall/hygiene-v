@@ -2,7 +2,7 @@
  * `pnpm outreach:dry-run` runs one LinkedIn outreach day on synthetic leads, then the 16:00
  * scout with the daily summary (ADR 0004, MARKEYE-148, MARKEYE-149). Fixtures answer
  * HeyReach, Airtable and Slack; nothing is sent, nothing is posted and the
- * network is never used. Time is virtual: it starts at the next weekday one minute before
+ * network is never used. Time is virtual: it starts at the next send day one minute before
  * the send window and every sleep passes instantly.
  *
  *   --leads 5    number of synthetic leads (default 5, at most 100)
@@ -15,7 +15,7 @@ import type { NormalizedLead } from "@hygiene/shared";
 import { MemoryRepository } from "../src/db/memory-repository";
 import { parseEnv } from "../src/lib/env";
 import { createLogger } from "../src/lib/logger";
-import { isWeekday, zonedParts, zonedToUtc } from "../src/lib/timezone";
+import { isSendDay, zonedParts, zonedToUtc } from "../src/lib/timezone";
 import type { Clock } from "../src/lib/utils";
 import { inlineOutreachSteps, runOutreachDay, runScout } from "../src/pipeline/linkedin-outreach";
 import { buildOutreachServices } from "../src/pipeline/outreach-services";
@@ -37,16 +37,21 @@ class VirtualClock implements Clock {
   }
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+/** The calendar day after `date` (YYYY-MM-DD); daylight-saving changes cannot skip a day. */
+function nextDate(date: string): string {
+  const [year = 1970, month = 1, day = 1] = date.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
 
-/** Next weekday (from `nowMs`) at one minute before the window start, in `tz`. */
-function nextStart(nowMs: number, startMinutes: number, tz: string): number {
+/** Next send day (from `nowMs`) at one minute before the window start, in `tz`. */
+function nextStart(nowMs: number, startMinutes: number, tz: string, weekends: boolean): number {
+  let date = zonedParts(nowMs, tz).date;
   for (let d = 0; d < 8; d++) {
-    const { date } = zonedParts(nowMs + d * DAY_MS, tz);
     const at = zonedToUtc(date, Math.max(0, startMinutes - 1), tz);
-    if (at > nowMs && isWeekday(at, tz)) return at;
+    if (at > nowMs && isSendDay(at, tz, weekends)) return at;
+    date = nextDate(date);
   }
-  throw new Error("no weekday found in the next 8 days");
+  throw new Error("no send day found in the next 8 days");
 }
 
 function syntheticLead(n: number): NormalizedLead {
@@ -94,7 +99,9 @@ async function main() {
   if (env.outreachLive) throw new Error("refusing to run: outreach would be live");
 
   const tz = env.LINKEDIN_SEND_TIMEZONE;
-  const clock = new VirtualClock(nextStart(Date.now(), env.LINKEDIN_SEND_WINDOW.startMinutes, tz));
+  const clock = new VirtualClock(
+    nextStart(Date.now(), env.LINKEDIN_SEND_WINDOW.startMinutes, tz, env.LINKEDIN_SEND_WEEKENDS),
+  );
   const repo = new MemoryRepository(() => new Date(clock.now()));
   const logger = createLogger({ level: "warn" });
   const s = buildOutreachServices(env, repo, logger, { clock });

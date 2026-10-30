@@ -158,6 +158,25 @@ describe("runOutreachDay pacing", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("sends on Saturday when LINKEDIN_SEND_WEEKENDS is on", async () => {
+    // 08:59 New York on Saturday 2026-10-31.
+    const { s, fixtures, steps } = await setup({
+      leads: 3,
+      start: Date.UTC(2026, 9, 31, 12, 59),
+      env: { LINKEDIN_SEND_WEEKENDS: "true" },
+    });
+    const summary = await runOutreachDay(s, steps);
+    expect(summary).toMatchObject({ date: "2026-10-31", sent: 3, stoppedBy: null });
+    const adds = fixtures.of("/campaign/AddLeadsToCampaignV2");
+    expect(adds).toHaveLength(3);
+    for (const a of adds) {
+      const local = zonedParts(a.at, NY);
+      expect(local.weekday).toBe(6);
+      expect(local.minutes).toBeGreaterThanOrEqual(9 * 60);
+      expect(local.minutes).toBeLessThan(13 * 60);
+    }
+  });
+
   it("gives different send times for different random seeds", async () => {
     const a = await setup({ leads: 5, seed: 1 });
     const b = await setup({ leads: 5, seed: 2 });
