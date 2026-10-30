@@ -37,14 +37,19 @@ class VirtualClock implements Clock {
   }
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+/** The calendar day after `date` (YYYY-MM-DD); daylight-saving changes cannot skip a day. */
+function nextDate(date: string): string {
+  const [year = 1970, month = 1, day = 1] = date.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+}
 
 /** Next send day (from `nowMs`) at one minute before the window start, in `tz`. */
 function nextStart(nowMs: number, startMinutes: number, tz: string, weekends: boolean): number {
+  let date = zonedParts(nowMs, tz).date;
   for (let d = 0; d < 8; d++) {
-    const { date } = zonedParts(nowMs + d * DAY_MS, tz);
     const at = zonedToUtc(date, Math.max(0, startMinutes - 1), tz);
     if (at > nowMs && isSendDay(at, tz, weekends)) return at;
+    date = nextDate(date);
   }
   throw new Error("no send day found in the next 8 days");
 }
