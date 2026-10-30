@@ -60,6 +60,10 @@ export const eventIds = {
 export function createInngest(env: AppEnv): Inngest {
   return new Inngest({
     id: APP_ID,
+    // MARKEYE-154: the Workers free plan allows 50 outside calls per request. Checkpointing
+    // (on by default in SDK v4) runs consecutive steps in one request and calls Inngest after
+    // each, so a run's steps share one budget. Off: every step is its own request and budget.
+    checkpointing: false,
     ...(env.INNGEST_EVENT_KEY ? { eventKey: env.INNGEST_EVENT_KEY } : {}),
     ...(env.INNGEST_DEV ? { isDev: true } : {}),
   });

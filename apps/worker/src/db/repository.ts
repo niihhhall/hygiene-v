@@ -170,6 +170,19 @@ export interface Repository {
    * lead_id.
    */
   listOutreachEligibleLeads(mode: OutreachMode, limit: number): Promise<LeadRow[]>;
+  /**
+   * Leads with their outreach row in this mode (or null), in one query (MARKEYE-154: one
+   * Neon query instead of one per lead). Matched by external lead id, lead uuid or LinkedIn
+   * URL; exactly one list should be given. Unknown keys are left out.
+   */
+  listLeadsWithOutreach(
+    mode: OutreachMode,
+    by: {
+      leadIds?: readonly string[];
+      leadUuids?: readonly string[];
+      linkedinUrls?: readonly string[];
+    },
+  ): Promise<{ lead: LeadRow; outreach: LinkedinOutreachRow | null }[]>;
   getOutreach(leadUuid: string, mode: OutreachMode): Promise<LinkedinOutreachRow | null>;
   /** Creates or updates the one row for (lead, mode). The stored hold is old OR new. */
   upsertOutreach(

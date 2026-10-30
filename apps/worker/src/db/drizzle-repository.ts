@@ -607,6 +607,38 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     return rows.map((r) => r.lead);
   }
 
+  async listLeadsWithOutreach(
+    mode: OutreachMode,
+    by: {
+      leadIds?: readonly string[];
+      leadUuids?: readonly string[];
+      linkedinUrls?: readonly string[];
+    },
+  ) {
+    const where = by.leadIds
+      ? by.leadIds.length
+        ? inArray(leads.leadId, [...by.leadIds])
+        : null
+      : by.leadUuids
+        ? by.leadUuids.length
+          ? inArray(leads.id, [...by.leadUuids])
+          : null
+        : by.linkedinUrls?.length
+          ? inArray(leads.linkedinUrl, [...by.linkedinUrls])
+          : null;
+    if (!where) return [];
+    const rows = await this.db
+      .select({ lead: leads, outreach: linkedinOutreach })
+      .from(leads)
+      .leftJoin(
+        linkedinOutreach,
+        and(eq(linkedinOutreach.leadId, leads.id), eq(linkedinOutreach.mode, mode)),
+      )
+      .where(where)
+      .orderBy(asc(leads.createdAt), asc(leads.leadId));
+    return rows.map((r) => ({ lead: r.lead, outreach: r.outreach }));
+  }
+
   async getOutreach(leadUuid: string, mode: OutreachMode) {
     const [row] = await this.db
       .select()

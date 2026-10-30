@@ -762,6 +762,28 @@ describe.each(implementations)("%s", (_name, impl) => {
       ).toBe(lead.id);
       expect(await repo.findLeadByLinkedinUrl("https://www.linkedin.com/in/nobody")).toBeNull();
     });
+
+    it("lists leads with their outreach row for this mode in one call (MARKEYE-154)", async () => {
+      const a = await readyLead("W-1");
+      const b = await readyLead("W-2");
+      await readyLead("W-3");
+      await repo.upsertOutreach(a.id, "live", { status: "sent" });
+      await repo.upsertOutreach(b.id, "dry_run", { status: "accepted" });
+
+      const byIds = await repo.listLeadsWithOutreach("live", { leadIds: ["W-2", "W-1", "W-9"] });
+      // Oldest first; unknown ids left out; the other mode's row is not joined.
+      expect(byIds.map((x) => [x.lead.leadId, x.outreach?.status ?? null])).toEqual([
+        ["W-1", "sent"],
+        ["W-2", null],
+      ]);
+      const byUuids = await repo.listLeadsWithOutreach("dry_run", { leadUuids: [b.id] });
+      expect(byUuids.map((x) => [x.lead.id, x.outreach?.status])).toEqual([[b.id, "accepted"]]);
+      const byUrls = await repo.listLeadsWithOutreach("live", {
+        linkedinUrls: ["https://www.linkedin.com/in/fixture-lead-W-3"],
+      });
+      expect(byUrls.map((x) => x.lead.leadId)).toEqual(["W-3"]);
+      expect(await repo.listLeadsWithOutreach("live", { leadIds: [] })).toEqual([]);
+    });
   });
 
   describe("csv imports", () => {

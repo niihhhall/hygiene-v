@@ -564,6 +564,36 @@ export class MemoryRepository implements Repository {
     return Promise.resolve(rows.slice(0, limit).map((r) => ({ ...r })));
   }
 
+  listLeadsWithOutreach(
+    mode: OutreachMode,
+    by: {
+      leadIds?: readonly string[];
+      leadUuids?: readonly string[];
+      linkedinUrls?: readonly string[];
+    },
+  ): Promise<{ lead: LeadRow; outreach: LinkedinOutreachRow | null }[]> {
+    const keys = by.leadIds ?? by.leadUuids ?? by.linkedinUrls ?? [];
+    const set = new Set(keys);
+    const pick = (l: LeadRow) =>
+      by.leadIds
+        ? set.has(l.leadId)
+        : by.leadUuids
+          ? set.has(l.id)
+          : l.linkedinUrl !== null && set.has(l.linkedinUrl);
+    const rows = [...this.leads.values()]
+      .filter(pick)
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.leadId < b.leadId ? -1 : a.leadId > b.leadId ? 1 : 0),
+      )
+      .map((l) => {
+        const o = this.findOutreach(l.id, mode);
+        return { lead: { ...l }, outreach: o ? { ...o } : null };
+      });
+    return Promise.resolve(rows);
+  }
+
   getOutreach(leadUuid: string, mode: OutreachMode): Promise<LinkedinOutreachRow | null> {
     const row = this.findOutreach(leadUuid, mode);
     return Promise.resolve(row ? { ...row } : null);
