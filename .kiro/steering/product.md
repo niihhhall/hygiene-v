@@ -57,6 +57,9 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
   manual_review and past "not interested" replies do not matter. All 243 leads, and every
   future lead, get one request once their LinkedIn check marks them `linkedin_live`.
   Owner's own LinkedIn account (standard, not Premium).
+- **Daily LinkedIn check on the Worker (owner, 2026-10-30, MARKEYE-152):** 20 leads a day, not big
+  batches, 2 hours before the send window, so new leads are checked just before they are sent,
+  with the laptop off. Bright Data only (logged out). Mismatches go to manual_review.
 - A skipped slot (already invited, already connected, held, failed) is refilled the same day
   with the next eligible lead, so each day reaches its limit while leads and window remain.
 - Every step alerts in the owner's Slack channel: morning plan, each send, each failure,
