@@ -209,11 +209,12 @@ export function mapCampaignLead(item: CampaignLeadView): CampaignLeadOutcome {
 export interface AccountView {
   authIsValid: boolean;
   connectionRequestCooldown: boolean;
+  isActive: boolean;
 }
 
-/** Invalid auth or an active connection cooldown on the sender stops the day. */
+/** An inactive sender, invalid auth or an active connection cooldown stops the day. */
 export function accountWarning(account: AccountView): boolean {
-  return !account.authIsValid || account.connectionRequestCooldown;
+  return !account.isActive || !account.authIsValid || account.connectionRequestCooldown;
 }
 
 export interface PendingRowView {

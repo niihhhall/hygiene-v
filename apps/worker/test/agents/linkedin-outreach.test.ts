@@ -234,10 +234,12 @@ describe("mapCampaignLead", () => {
 });
 
 describe("accountWarning", () => {
-  it("warns on invalid auth or an active cooldown", () => {
-    expect(accountWarning({ authIsValid: true, connectionRequestCooldown: false })).toBe(false);
-    expect(accountWarning({ authIsValid: false, connectionRequestCooldown: false })).toBe(true);
-    expect(accountWarning({ authIsValid: true, connectionRequestCooldown: true })).toBe(true);
+  it("warns on an inactive sender, invalid auth or an active cooldown", () => {
+    const ok = { authIsValid: true, connectionRequestCooldown: false, isActive: true };
+    expect(accountWarning(ok)).toBe(false);
+    expect(accountWarning({ ...ok, authIsValid: false })).toBe(true);
+    expect(accountWarning({ ...ok, connectionRequestCooldown: true })).toBe(true);
+    expect(accountWarning({ ...ok, isActive: false })).toBe(true);
   });
 });
 
