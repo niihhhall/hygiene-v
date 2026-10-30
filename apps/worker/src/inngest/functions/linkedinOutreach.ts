@@ -18,7 +18,9 @@ import {
 } from "../../pipeline/linkedin-outreach";
 import type { OutreachServices } from "../../pipeline/outreach-services";
 import { EVENTS, HeyReachWebhookEventSchema } from "../client";
-import { reportFunctionFailure } from "./leadHygieneWorkflow";
+import { runLinkedInVerifyDay } from "../../pipeline/linkedin-verify";
+import type { HygieneServices } from "../../pipeline/services";
+import { inngestSteps, reportFunctionFailure } from "./leadHygieneWorkflow";
 
 interface OutreachStepTools {
   run: (id: string, fn: () => Promise<unknown>) => Promise<unknown>;
@@ -65,6 +67,62 @@ export function createLinkedinOutreachDay(
       onFailure: reportFunctionFailure("linkedin-outreach-day", env.LINKEDIN_OUTREACH_MODE),
     },
     async ({ step }) => runOutreachDay(services(), inngestOutreachSteps(step)),
+  );
+}
+
+/** Hours before the send window that the daily LinkedIn check runs. */
+export const VERIFY_LEAD_HOURS = 2;
+
+/**
+ * Daily LinkedIn check: on each send day, VERIFY_LEAD_HOURS before the window opens, e.g.
+ * `TZ=America/New_York 0 7 * * *` with weekends on.
+ */
+export function verifyCron(env: AppEnv): string {
+  const start = env.LINKEDIN_SEND_WINDOW.startMinutes - VERIFY_LEAD_HOURS * 60;
+  // A window opening before 02:00 is not a planned setting (owner's window is 09:00); the
+  // clamp keeps the cron valid and the check still runs before the window, just closer to it.
+  const minutes = Math.max(0, start);
+  const days = env.LINKEDIN_SEND_WEEKENDS ? "*" : "1-5";
+  return `TZ=${env.LINKEDIN_SEND_TIMEZONE} ${String(minutes % 60)} ${String(Math.floor(minutes / 60))} * * ${days}`;
+}
+
+/** Checks the next LINKEDIN_VERIFY_DAILY unchecked leads with Bright Data (MARKEYE-152). */
+export function createLinkedinVerifyDay(
+  inngest: Inngest,
+  env: AppEnv,
+  services: () => HygieneServices,
+  notify: (text: string) => Promise<boolean>,
+) {
+  return inngest.createFunction(
+    {
+      id: "linkedin-verify-day",
+      name: "LinkedIn check of the next leads",
+      retries: 2,
+      concurrency: [{ limit: 1 }],
+      triggers: [{ cron: verifyCron(env) }],
+      onFailure: reportFunctionFailure("linkedin-verify-day", env.RUN_MODE),
+    },
+    async ({ step }) => {
+      // Checked before services are built, so "off" never fails on a missing database.
+      if (env.LINKEDIN_VERIFY_DAILY === 0) return { skipped: "LINKEDIN_VERIFY_DAILY is 0" };
+      const hygiene = services();
+      const date = await step.run("today", () =>
+        Promise.resolve(zonedParts(hygiene.clock.now(), env.LINKEDIN_SEND_TIMEZONE).date),
+      );
+      return runLinkedInVerifyDay(hygiene, inngestSteps(step), {
+        limit: env.LINKEDIN_VERIFY_DAILY,
+        date,
+        notify,
+        airtable:
+          env.airtableEnabled && env.AIRTABLE_API_TOKEN && env.AIRTABLE_BASE_ID
+            ? {
+                apiToken: env.AIRTABLE_API_TOKEN,
+                baseId: env.AIRTABLE_BASE_ID,
+                table: env.AIRTABLE_TABLE_NAME,
+              }
+            : null,
+      });
+    },
   );
 }
 

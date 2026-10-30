@@ -9,15 +9,18 @@ import { createRepository, pingDatabase } from "./db/client";
 import type { Repository } from "./db/repository";
 import { createInngest } from "./inngest/client";
 import {
+  createAirtableImport,
   createAirtableRetrySweep,
   createCsvImportWorkflow,
 } from "./inngest/functions/csvImportWorkflow";
+import { postSlack } from "./services/slack.service";
 import { createLeadHygieneWorkflow } from "./inngest/functions/leadHygieneWorkflow";
 import {
   createAlertTestJob,
   createHeyReachWebhookHandler,
   createLinkedinOutreachDay,
   createLinkedinOutreachScout,
+  createLinkedinVerifyDay,
 } from "./inngest/functions/linkedinOutreach";
 import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
@@ -25,7 +28,7 @@ import { createLogger } from "./lib/logger";
 import { sentryOptionsFromRawEnv } from "./lib/sentry";
 import { systemClock } from "./lib/utils";
 import { postAlertTest } from "./pipeline/linkedin-outreach";
-import { buildOutreachServices } from "./pipeline/outreach-services";
+import { buildOutreachServices, DRY_RUN_SLACK_URL } from "./pipeline/outreach-services";
 import { buildServices } from "./pipeline/services";
 
 function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Response> {
@@ -66,6 +69,18 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
     return buildOutreachServices(env, r, logger);
   };
   const inngest = createInngest(env);
+  // Slack for the hygiene jobs follows RUN_MODE, not the outreach mode: in live it is the real
+  // webhook (or none), otherwise the dry-run placeholder the fixtures answer.
+  const hygieneSlack = (kind: "verify" | "airtable_import") => async (text: string) => {
+    const s = services();
+    const slack =
+      env.RUN_MODE === "live"
+        ? env.SLACK_WEBHOOK_URL
+          ? { webhookUrl: env.SLACK_WEBHOOK_URL }
+          : null
+        : { webhookUrl: DRY_RUN_SLACK_URL };
+    return (await postSlack(slack, text, s.ctx, { kind, leadId: null })).delivered;
+  };
 
   const url = new URL(request.url);
   if (url.pathname === "/api/inngest") {
@@ -77,6 +92,8 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
       createLinkedinOutreachScout(inngest, env, outreachServices),
       createHeyReachWebhookHandler(inngest, env, outreachServices),
       createAlertTestJob(inngest, env),
+      createLinkedinVerifyDay(inngest, env, services, hygieneSlack("verify")),
+      createAirtableImport(inngest, env, services, hygieneSlack("airtable_import")),
     ];
     const strings = Object.fromEntries(
       Object.entries(rawEnv).filter((e): e is [string, string] => typeof e[1] === "string"),

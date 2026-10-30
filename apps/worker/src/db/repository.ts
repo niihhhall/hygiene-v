@@ -22,6 +22,7 @@ import type {
 } from "@hygiene/shared";
 import type {
   AgentRunRow,
+  AirtableChangeRow,
   CsvImportRow,
   EmailCandidateRow,
   LeadRow,
@@ -48,8 +49,26 @@ export type LeadPatch = Partial<
     | "airtableRecordId"
     | "airtableSyncStatus"
     | "lastSyncedAt"
+    // Owner edits taken from Airtable (MARKEYE-153).
+    | "fullName"
+    | "firstName"
+    | "middleName"
+    | "lastName"
+    | "jobTitle"
+    | "companyName"
+    | "companyDomain"
   >
 >;
+
+/** One entry of the Airtable change log (MARKEYE-153). */
+export interface NewAirtableChange {
+  leadId: string | null;
+  airtableRecordId: string;
+  action: "updated" | "created" | "duplicate" | "needs_details" | "invalid";
+  field: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+}
 
 export type CandidatePatch = Partial<
   Pick<
@@ -212,6 +231,41 @@ export interface Repository {
   updateLead(id: string, patch: LeadPatch): Promise<LeadRow>;
   listLeads(query: ListLeadsQuery): Promise<{ rows: LeadRow[]; total: number }>;
   listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]>;
+  /**
+   * Leads whose LinkedIn link was never checked (`present_needs_existence_check`) and that
+   * have a link, oldest first (created_at, then lead_id), like the outreach queue (MARKEYE-152).
+   */
+  listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]>;
+  /**
+   * Updates the lead only while its LinkedIn link, name, company, domain and LinkedIn status are still
+   * the given values (one conditional write). Null when someone changed them meanwhile.
+   */
+  updateLeadIfUnchanged(
+    id: string,
+    expected: Pick<
+      LeadRow,
+      "linkedinUrl" | "fullName" | "companyName" | "companyDomain" | "linkedinStatus"
+    >,
+    patch: LeadPatch,
+  ): Promise<LeadRow | null>;
+  /**
+   * A lead that is the same person as a new Airtable row (MARKEYE-153): same LinkedIn link,
+   * or same full name and company (case and spacing ignored). Null when none.
+   */
+  findDuplicateLead(probe: {
+    linkedinUrl: string | null;
+    fullName: string | null;
+    companyName: string | null;
+  }): Promise<LeadRow | null>;
+  /** Appends to the Airtable change log (MARKEYE-153). */
+  insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void>;
+  /** True when the log already has this action for this Airtable record. */
+  hasAirtableChange(
+    airtableRecordId: string,
+    action: NewAirtableChange["action"],
+  ): Promise<boolean>;
+  /** Newest first. */
+  listAirtableChanges(limit: number): Promise<AirtableChangeRow[]>;
 
   // ---- email candidates ----
   /** Adds new candidates; existing (lead, email) pairs keep their verification state. */
@@ -228,6 +282,11 @@ export interface Repository {
   // ---- linkedin ----
   insertLinkedInResult(row: Omit<NewLinkedInResultRow, "id">): Promise<LinkedInResultRow>;
   latestLinkedInResult(leadId: string): Promise<LinkedInResultRow | null>;
+  /**
+   * Forgets the stored LinkedIn results of a lead (MARKEYE-153): after the owner gives a new
+   * link, an answer about the old profile must never be reused for it.
+   */
+  clearLinkedInResults(leadId: string): Promise<void>;
 
   // ---- audit ----
   startAgentRun(run: NewAgentRun): Promise<AgentRunRow>;

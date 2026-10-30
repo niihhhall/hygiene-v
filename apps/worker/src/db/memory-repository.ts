@@ -19,6 +19,7 @@ import {
   type NewProviderResponse,
   type OutreachListFilter,
   type OutreachPatch,
+  type NewAirtableChange,
   type PatternStat,
   type ProviderHealthUpdate,
   type Repository,
@@ -26,6 +27,7 @@ import {
 } from "./repository";
 import type {
   AgentRunRow,
+  AirtableChangeRow,
   CsvImportRow,
   EmailCandidateRow,
   LeadRow,
@@ -176,6 +178,90 @@ export class MemoryRepository implements Repository {
     });
   }
 
+  findDuplicateLead(probe: {
+    linkedinUrl: string | null;
+    fullName: string | null;
+    companyName: string | null;
+  }): Promise<LeadRow | null> {
+    const clean = (s: string | null) => s?.trim().replace(/\s+/g, " ").toLowerCase() ?? "";
+    const name = clean(probe.fullName);
+    const company = clean(probe.companyName);
+    const hit = [...this.leads.values()]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .find(
+        (l) =>
+          (probe.linkedinUrl !== null && l.linkedinUrl === probe.linkedinUrl) ||
+          (name !== "" &&
+            company !== "" &&
+            clean(l.fullName) === name &&
+            clean(l.companyName) === company),
+      );
+    return Promise.resolve(hit ? { ...hit } : null);
+  }
+
+  private readonly airtableLog: AirtableChangeRow[] = [];
+
+  insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void> {
+    for (const r of rows)
+      this.airtableLog.push({ ...r, id: crypto.randomUUID(), appliedAt: this.now() });
+    return Promise.resolve();
+  }
+
+  hasAirtableChange(
+    airtableRecordId: string,
+    action: NewAirtableChange["action"],
+  ): Promise<boolean> {
+    return Promise.resolve(
+      this.airtableLog.some((c) => c.airtableRecordId === airtableRecordId && c.action === action),
+    );
+  }
+
+  listAirtableChanges(limit: number): Promise<AirtableChangeRow[]> {
+    return Promise.resolve(
+      [...this.airtableLog]
+        .reverse()
+        .slice(0, limit)
+        .map((r) => ({ ...r })),
+    );
+  }
+
+  async updateLeadIfUnchanged(
+    id: string,
+    expected: Pick<
+      LeadRow,
+      "linkedinUrl" | "fullName" | "companyName" | "companyDomain" | "linkedinStatus"
+    >,
+    patch: LeadPatch,
+  ): Promise<LeadRow | null> {
+    const cur = this.leads.get(id);
+    if (cur === undefined) return null;
+    if (
+      cur.linkedinUrl !== expected.linkedinUrl ||
+      cur.fullName !== expected.fullName ||
+      cur.companyName !== expected.companyName ||
+      cur.companyDomain !== expected.companyDomain ||
+      cur.linkedinStatus !== expected.linkedinStatus
+    )
+      return null;
+    return this.updateLead(id, patch);
+  }
+
+  listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
+    const rows = [...this.leads.values()]
+      .filter(
+        (l) =>
+          l.linkedinStatus === "present_needs_existence_check" &&
+          l.linkedinUrl !== null &&
+          l.linkedinUrl.trim() !== "",
+      )
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.leadId < b.leadId ? -1 : a.leadId > b.leadId ? 1 : 0),
+      );
+    return Promise.resolve(rows.slice(0, limit).map((r) => ({ ...r })));
+  }
+
   listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]> {
     return Promise.resolve(
       [...this.leads.values()]
@@ -303,6 +389,12 @@ export class MemoryRepository implements Repository {
     };
     this.linkedin.push(out);
     return Promise.resolve({ ...out });
+  }
+
+  clearLinkedInResults(leadId: string): Promise<void> {
+    for (let i = this.linkedin.length - 1; i >= 0; i--)
+      if (this.linkedin[i]?.leadId === leadId) this.linkedin.splice(i, 1);
+    return Promise.resolve();
   }
 
   latestLinkedInResult(leadId: string): Promise<LinkedInResultRow | null> {

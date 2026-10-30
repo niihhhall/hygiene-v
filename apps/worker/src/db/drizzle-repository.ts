@@ -35,6 +35,7 @@ import {
   type NewProviderResponse,
   type OutreachListFilter,
   type OutreachPatch,
+  type NewAirtableChange,
   type PatternStat,
   type ProviderHealthUpdate,
   type Repository,
@@ -42,6 +43,8 @@ import {
 } from "./repository";
 import {
   agentRuns,
+  airtableChanges,
+  type AirtableChangeRow,
   csvImports,
   emailCandidates,
   leads,
@@ -217,6 +220,107 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     return { rows, total: totals[0]?.total ?? 0 };
   }
 
+  async findDuplicateLead(probe: {
+    linkedinUrl: string | null;
+    fullName: string | null;
+    companyName: string | null;
+  }): Promise<LeadRow | null> {
+    const clean = (s: string | null) => s?.trim().replace(/\s+/g, " ").toLowerCase() ?? "";
+    const byUrl = probe.linkedinUrl ? eq(leads.linkedinUrl, probe.linkedinUrl) : undefined;
+    const name = clean(probe.fullName);
+    const company = clean(probe.companyName);
+    const byName =
+      name && company
+        ? and(
+            sql`lower(regexp_replace(btrim(${leads.fullName}), '\\s+', ' ', 'g')) = ${name}`,
+            sql`lower(regexp_replace(btrim(${leads.companyName}), '\\s+', ' ', 'g')) = ${company}`,
+          )
+        : undefined;
+    const where = byUrl && byName ? or(byUrl, byName) : (byUrl ?? byName);
+    if (!where) return null;
+    const [row] = await this.db
+      .select()
+      .from(leads)
+      .where(where)
+      .orderBy(asc(leads.createdAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async insertAirtableChanges(rows: readonly NewAirtableChange[]): Promise<void> {
+    if (!rows.length) return;
+    await this.db.insert(airtableChanges).values([...rows]);
+  }
+
+  async hasAirtableChange(
+    airtableRecordId: string,
+    action: NewAirtableChange["action"],
+  ): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: airtableChanges.id })
+      .from(airtableChanges)
+      .where(
+        and(
+          eq(airtableChanges.airtableRecordId, airtableRecordId),
+          eq(airtableChanges.action, action),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
+  async listAirtableChanges(limit: number): Promise<AirtableChangeRow[]> {
+    return this.db
+      .select()
+      .from(airtableChanges)
+      .orderBy(desc(airtableChanges.appliedAt), desc(airtableChanges.id))
+      .limit(limit);
+  }
+
+  async updateLeadIfUnchanged(
+    id: string,
+    expected: Pick<
+      LeadRow,
+      "linkedinUrl" | "fullName" | "companyName" | "companyDomain" | "linkedinStatus"
+    >,
+    patch: LeadPatch,
+  ): Promise<LeadRow | null> {
+    const url = expected.linkedinUrl;
+    const name = expected.fullName;
+    const company = expected.companyName;
+    const domain = expected.companyDomain;
+    const [row] = await this.db
+      .update(leads)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(
+        and(
+          eq(leads.id, id),
+          url === null ? isNull(leads.linkedinUrl) : eq(leads.linkedinUrl, url),
+          name === null ? isNull(leads.fullName) : eq(leads.fullName, name),
+          company === null ? isNull(leads.companyName) : eq(leads.companyName, company),
+          domain === null ? isNull(leads.companyDomain) : eq(leads.companyDomain, domain),
+          eq(leads.linkedinStatus, expected.linkedinStatus),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
+  async listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
+    return this.db
+      .select()
+      .from(leads)
+      .where(
+        and(
+          eq(leads.linkedinStatus, "present_needs_existence_check"),
+          isNotNull(leads.linkedinUrl),
+          sql`btrim(${leads.linkedinUrl}) <> ''`,
+        ),
+      )
+      .orderBy(asc(leads.createdAt), asc(leads.leadId))
+      .limit(limit);
+  }
+
   async listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]> {
     return this.db
       .select()
@@ -321,6 +425,10 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     const [out] = await this.db.insert(linkedinResults).values(row).returning();
     if (!out) throw new Error("insertLinkedInResult returned no row");
     return out;
+  }
+
+  async clearLinkedInResults(leadId: string): Promise<void> {
+    await this.db.delete(linkedinResults).where(eq(linkedinResults.leadId, leadId));
   }
 
   async latestLinkedInResult(leadId: string) {

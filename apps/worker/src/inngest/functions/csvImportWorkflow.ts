@@ -3,9 +3,10 @@
  */
 import type { Inngest } from "inngest";
 import type { AppEnv } from "../../lib/env";
+import { runAirtableImport } from "../../pipeline/airtable-import";
 import { runCsvImport } from "../../pipeline/csv-import";
 import type { HygieneServices } from "../../pipeline/services";
-import { sweepAirtable } from "../../services/airtable.service";
+import { sweepAirtable, type AirtableConfig } from "../../services/airtable.service";
 import { CsvImportEventSchema, EVENTS, eventIds } from "../client";
 import { inngestSteps, reportFunctionFailure } from "./leadHygieneWorkflow";
 
@@ -82,6 +83,39 @@ export function createAirtableRetrySweep(
         const s = services();
         return sweepAirtable(cfg, s.repo, s.ctx, { clock: s.clock });
       });
+    },
+  );
+}
+
+/**
+ * Airtable to Neon (MARKEYE-153): every 30 minutes, the owner's Airtable edits and new rows
+ * are copied into Neon. Runs a quarter of an hour after the retry sweep so the two never
+ * write the same rows at the same moment.
+ */
+export function createAirtableImport(
+  inngest: Inngest,
+  env: AppEnv,
+  services: () => HygieneServices,
+  notify: (text: string) => Promise<boolean>,
+) {
+  return inngest.createFunction(
+    {
+      id: "airtable-import",
+      name: "Airtable edits to Neon",
+      retries: 1,
+      concurrency: [{ limit: 1 }],
+      triggers: [{ cron: "15,45 * * * *" }],
+      onFailure: reportFunctionFailure("airtable-import", env.RUN_MODE),
+    },
+    async ({ step }) => {
+      if (!env.airtableEnabled || !env.AIRTABLE_API_TOKEN || !env.AIRTABLE_BASE_ID)
+        return { skipped: "airtable not configured" };
+      const cfg: AirtableConfig = {
+        apiToken: env.AIRTABLE_API_TOKEN,
+        baseId: env.AIRTABLE_BASE_ID,
+        table: env.AIRTABLE_TABLE_NAME,
+      };
+      return runAirtableImport(services(), cfg, inngestSteps(step), notify);
     },
   );
 }

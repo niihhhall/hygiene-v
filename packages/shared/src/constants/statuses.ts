@@ -139,7 +139,18 @@ export const AGENT_NAMES = [
 
 export const AGENT_RUN_STATUSES = ["running", "succeeded", "failed", "skipped"] as const;
 export const HYGIENE_STATUSES = ["pending", "running", "complete", "failed"] as const;
-export const AIRTABLE_SYNC_STATUSES = ["pending", "synced", "failed", "skipped"] as const;
+/**
+ * `owner_edit` (MARKEYE-153): the owner changed this row in Airtable and Neon has not taken
+ * the edit yet. No sweep writes such a row and it is not sent; the Airtable import copies the
+ * edit and syncs the row.
+ */
+export const AIRTABLE_SYNC_STATUSES = [
+  "pending",
+  "synced",
+  "failed",
+  "skipped",
+  "owner_edit",
+] as const;
 export const RESEARCH_STATUSES = [
   "not_started",
   "in_progress",
