@@ -61,7 +61,7 @@ to date after every piece of work (see `conventions.md`).
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
 - `main` is green. `pnpm check` passes (about 694 tests after PR #9). The dry run is deterministic and needs no
   network.
-- Merged: PR #1 to #11. PR #11 (every verified lead, refill, alerts, alert test, 2026-10-30). PR #10 (weekends, outreach live, 2026-10-30). PR #9 (M9 LinkedIn outreach, dry run, 2026-10-30). PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
+- Merged: PR #1 to #12. PR #12 (alert test crash reaches Cloudflare Issues, 2026-10-30). PR #11 (every verified lead, refill, alerts, alert test, 2026-10-30). PR #10 (weekends, outreach live, 2026-10-30). PR #9 (M9 LinkedIn outreach, dry run, 2026-10-30). PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
   email finders, published-address step, run-rows, approve-email, tools:screen; 24 bot
   findings fixed, none new on the second pass. PR #5: Bright Data timeout fix. PR #6: Sentry, with three privacy fixes
   from the bots (stays off without scrub hooks, no request data collected, DB query params
@@ -144,13 +144,12 @@ to date after every piece of work (see `conventions.md`).
    `sent_manually` in Airtable, including 4 of the 5 first pilot picks (rows 1, 2, 3, 5).
    Verified next leads (not connected, not invited, linkedin_live): rows 10, 11, 12, 13, 15,
    then 16, 17, 18, 20, 22. Owner said go: the 11 are also sent_manually in Neon, sending unpaused. Owner then asked for 15 more: LINKEDIN_DAILY_LIMIT=20 from 2026-10-30, 20 verified leads queued for tonight.
-   MARKEYE-151 PR #11 merged 2026-10-30 (`e6d37f3`, 11 bot findings fixed, 709 tests) and deployed at 09:44 UTC. Alert test: Slack 7 of 7 delivered, Sentry warning sent, Inngest `alert-test` Failed on purpose, Cloudflare crash 500. Built: send to every
+   MARKEYE-151 PR #11 merged 2026-10-30 (`e6d37f3`, 11 bot findings fixed, 709 tests) and deployed at 09:44 UTC. Alert test: Slack 7 of 7 delivered, Sentry warning sent, Inngest `alert-test` Failed on purpose, Cloudflare crash now outcome exception (PR #12). Owner connected Sentry (alert rule to #alerts-linkedin, test arrived) and Cloudflare Issues (automation: 1 occurrence to #alerts-linkedin). Built: send to every
    linkedin_live lead (no ready_for_phase_2 filter), same-day refill of skipped slots, Slack
    alerts for every step, Sentry warnings, `/api/alerts/test` false alarm. Rows 4 and 19 fixed in
    Neon (done).
    Remaining:
    2. MARKEYE-151 PR, bots, merge, deploy, then the alert test with the owner.
-   3. Owner connects Sentry and Cloudflare Issues to Slack (about 2 minutes each).
    4. LinkedIn check for rows 41 to 243 in batches of 40; each live lead joins the queue.
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
