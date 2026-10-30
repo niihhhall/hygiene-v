@@ -191,7 +191,11 @@ describe("writeOutreachFields", () => {
   });
 
   it("writes nothing for the batch when the owner guard read fails or is unreadable", async () => {
-    for (const answer of [json(503, { error: "down" }), json(200, { records: "nope" })]) {
+    for (const answer of [
+      json(503, { error: "down" }),
+      json(200, { records: "nope" }),
+      json(200, {}),
+    ]) {
       const f = vi.fn<typeof fetch>(() => Promise.resolve(answer.clone()));
       const { ctx } = live(f);
       const out = await writeOutreachFields(
@@ -246,9 +250,11 @@ describe("listOwnerSentManually", () => {
     expect(f).toHaveBeenCalledTimes(SENT_MANUALLY_MAX_PAGES);
   });
 
-  it("throws on an unreadable page", async () => {
-    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, { records: "nope" })));
-    const { ctx } = live(f);
-    await expect(listOwnerSentManually(cfg, ctx)).rejects.toBeInstanceOf(ResponseShapeError);
+  it("throws on an unreadable page or one without records", async () => {
+    for (const body of [{ records: "nope" }, {}]) {
+      const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, body)));
+      const { ctx } = live(f);
+      await expect(listOwnerSentManually(cfg, ctx)).rejects.toBeInstanceOf(ResponseShapeError);
+    }
   });
 });

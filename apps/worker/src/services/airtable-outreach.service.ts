@@ -43,11 +43,10 @@ const text = z
 
 const RecordsSchema = z
   .object({
-    records: z
-      .array(
-        z.object({ id: z.string().nullish(), fields: z.record(z.string(), z.unknown()) }).loose(),
-      )
-      .default([]),
+    // Required: an answer without `records` must fail closed, never read as "no marks".
+    records: z.array(
+      z.object({ id: z.string().nullish(), fields: z.record(z.string(), z.unknown()) }).loose(),
+    ),
     offset: z.string().nullish(),
   })
   .loose();
