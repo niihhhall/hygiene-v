@@ -338,7 +338,8 @@ export function createApp(deps: ApiDeps) {
     await deps.sendEvents([
       {
         name: EVENTS.alertTestRequested,
-        id: `alert-test:${String(now().getTime())}`,
+        // Unique per request: Inngest drops a repeated event id for 24 hours.
+        id: `alert-test:${String(now().getTime())}:${crypto.randomUUID()}`,
         data: {},
       },
     ]);

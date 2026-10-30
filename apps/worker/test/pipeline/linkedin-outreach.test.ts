@@ -17,6 +17,7 @@ import { buildOutreachServices } from "../../src/pipeline/outreach-services";
 import { dryRunFixtures } from "../../src/services/fixtures";
 import { profileHash } from "../../src/services/heyreach.service";
 import type { FixtureResponder, FixtureResponse } from "../../src/services/provider-client";
+import { planMessage } from "../../src/agents/linkedin-outreach.agent";
 import { FakeClock } from "../helpers/fake-clock";
 import { normalizedLead } from "../helpers/fixtures";
 
@@ -174,6 +175,31 @@ describe("runOutreachDay pacing", () => {
     expect(summary).toMatchObject({ planned: 3, sent: 2, alreadyConnected: 1, stoppedBy: null });
     expect(summary.results.map((r) => r.leadId)).toEqual(["T-01", "T-02", "T-03"]);
     expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
+  });
+
+  it("never refills with a lead already tried today, and keeps the 3 minute gap", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 3, env: { LINKEDIN_DAILY_LIMIT: "1" } });
+    // T-01's Airtable record cannot be read: it goes back to not_sent and stays eligible.
+    fixtures.override("airtable", "/v0/{base}/{table}/lookup", (p) =>
+      JSON.stringify(p).includes("T-01") ? { status: 503, body: {} } : undefined,
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01", "T-02"]);
+    expect(summary.sent).toBe(1);
+    const lookups = fixtures.of("/v0/{base}/{table}/lookup").map((c) => c.at);
+    expect(lookups).toHaveLength(2);
+    expect((lookups[1] ?? 0) - (lookups[0] ?? 0)).toBeGreaterThanOrEqual(3 * MIN);
+  });
+
+  it("says why nothing is planned when the day is already over", async () => {
+    // 13:30 New York: after the window.
+    const { s, steps, fixtures } = await setup({ leads: 1, start: Date.UTC(2026, 9, 29, 17, 30) });
+    await runOutreachDay(s, steps);
+    const plan = fixtures.of("/incoming-webhook")[0]?.payload as { kind: string } | undefined;
+    expect(plan?.kind).toBe("plan");
+    expect(planMessage("2026-10-29", 0, null, "outside_window", true)).toContain(
+      "outside today's send window",
+    );
   });
 
   it("stops refilling after MAX_PLAN_ROUNDS plans", async () => {

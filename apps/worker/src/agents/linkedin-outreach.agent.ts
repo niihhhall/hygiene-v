@@ -327,7 +327,8 @@ export function planMessage(
   stop: OutreachStopReason | null,
   live: boolean,
 ): string {
-  if (stop && !isRoutineStop(stop))
+  // A routine stop with nothing planned still says why, never "no leads left".
+  if (stop && (!isRoutineStop(stop) || planned === 0))
     return `${prefix(live)}LinkedIn outreach ${date}: nothing planned, ${STOP_LABELS[stop]}.`;
   if (planned === 0)
     return `${prefix(live)}LinkedIn outreach ${date}: no leads left to send. Account OK.`;

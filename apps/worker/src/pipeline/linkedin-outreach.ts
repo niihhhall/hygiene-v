@@ -14,6 +14,7 @@ import {
   acceptanceMessage,
   accountWarning,
   dayStopReason,
+  DEFAULT_MIN_GAP_MS,
   failedMessage,
   isEligibleForOutreach,
   isPendingExpired,
@@ -241,8 +242,19 @@ async function resetScheduled(
  * so they are planned again first instead of being dropped. Leftover `scheduled` rows from
  * an earlier day go back to `not_sent`.
  */
-export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayPlan> {
+export interface PlanOptions {
+  /** External lead ids already tried in this day run: a refill never picks them again. */
+  exclude?: readonly string[];
+  /** No slot before this instant (a refill keeps the minimum gap after the last send). */
+  notBeforeMs?: number;
+}
+
+export async function planOutreachDay(
+  s: OutreachServices,
+  opts: PlanOptions = {},
+): Promise<OutreachDayPlan> {
   const now = s.clock.now();
+  const skip = new Set(opts.exclude ?? []);
   const day = dayOf(s, now);
   const inWindow = isSendDay(now, s.zone, s.sendWeekends) && now < day.endMs;
   const { stop, sentToday } = await stopFor(s, day, now, inWindow);
@@ -272,12 +284,15 @@ export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayP
     const lead = await s.repo.getLeadById(r.leadId);
     if (lead) leads.push(lead);
   }
-  if (leads.length < room)
-    leads.push(...(await s.repo.listOutreachEligibleLeads(s.mode, room - leads.length)));
+  if (leads.length < room) {
+    const want = room - leads.length;
+    const more = await s.repo.listOutreachEligibleLeads(s.mode, want + skip.size);
+    leads.push(...more.filter((l) => !skip.has(l.leadId)).slice(0, want));
+  }
   const times = planSendTimes({
     startMs: day.startMs,
     endMs: day.endMs,
-    nowMs: now,
+    nowMs: Math.max(now, opts.notBeforeMs ?? 0),
     count: leads.length,
     random: s.random,
   });
@@ -584,11 +599,8 @@ async function alertSendResult(s: OutreachServices, r: SendResult): Promise<bool
   const lead = await s.repo.getLeadByLeadId(r.leadId);
   const view = { fullName: lead?.fullName ?? null, companyName: lead?.companyName ?? null };
   if (r.status === "sent") return notify(s, "sent", sentMessage(view, s.live), r.leadId);
-  reportWarning("LinkedIn request failed", {
-    run_mode: s.mode,
-    lead_id: r.leadId,
-    detail: r.detail ?? null,
-  });
+  // No provider detail in Sentry: HeyReach messages can name the profile.
+  reportWarning("LinkedIn request failed", { run_mode: s.mode, lead_id: r.leadId });
   return notify(s, "failed", failedMessage(view, r.detail ?? null, s.live), r.leadId);
 }
 
@@ -637,9 +649,25 @@ export async function runOutreachDay(
       else if (r.status !== "sent") shortfall = true;
     }
     if (stoppedBy || !shortfall || round >= MAX_PLAN_ROUNDS) break;
-    const next = await steps.run(`plan-day-r${String(round + 1)}`, () => planOutreachDay(s));
+    const tried = results.map((r) => r.leadId);
+    const lastAt = plan.slots.at(-1)?.at;
+    const notBeforeMs = lastAt === undefined ? 0 : Date.parse(lastAt) + DEFAULT_MIN_GAP_MS;
+    const nextRound = String(round + 1);
+    const next = await steps.run(`plan-day-r${nextRound}`, () =>
+      planOutreachDay(s, { exclude: tried, notBeforeMs }),
+    );
     if (next.stop) {
-      if (!isRoutineStop(next.stop)) stoppedBy = next.stop;
+      const stop = next.stop;
+      if (!isRoutineStop(stop)) {
+        stoppedBy = stop;
+        reportWarning(`LinkedIn sending stopped: ${stop}`, {
+          outreach_stop: stop,
+          run_mode: s.mode,
+        });
+        await steps.run(`notify-stop-r${nextRound}`, () =>
+          notify(s, "stopped", stopMessage(stop, null, s.live), null),
+        );
+      }
       break;
     }
     if (!next.slots.length) break;
