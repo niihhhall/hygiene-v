@@ -143,7 +143,7 @@ to date after every piece of work (see `conventions.md`).
    the owner's LinkedIn Sent invitations (239 of 386 pasted) matched 11 leads, now
    `sent_manually` in Airtable, including 4 of the 5 first pilot picks (rows 1, 2, 3, 5).
    Verified next leads (not connected, not invited, linkedin_live): rows 10, 11, 12, 13, 15,
-   then 16, 17, 18, 20, 22. Owner said go: the 11 are also sent_manually in Neon, sending unpaused, tonight's 5 are rows 10, 11, 12, 13, 15.
+   then 16, 17, 18, 20, 22. Owner said go: the 11 are also sent_manually in Neon, sending unpaused. Owner then asked for 15 more: LINKEDIN_DAILY_LIMIT=20 from 2026-10-30, 20 verified leads queued for tonight.
    In progress, MARKEYE-151 (branch `markeye-151-send-all-verified-alerts`): send to every
    linkedin_live lead (no ready_for_phase_2 filter), same-day refill of skipped slots, Slack
    alerts for every step, Sentry warnings, `/api/alerts/test` false alarm, fix rows 4 and 19
@@ -152,7 +152,6 @@ to date after every piece of work (see `conventions.md`).
    2. MARKEYE-151 PR, bots, merge, deploy, then the alert test with the owner.
    3. Owner connects Sentry and Cloudflare Issues to Slack (about 2 minutes each).
    4. LinkedIn check for rows 41 to 243 in batches of 40; each live lead joins the queue.
-   5. Clean pilot and owner OK: `LINKEDIN_DAILY_LIMIT` back to 20.
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 9. MARKEYE-95 then 96: Attio CRM.

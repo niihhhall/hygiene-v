@@ -140,7 +140,7 @@ Done on 2026-10-30:
   `sent_manually` in Airtable, including 4 of the 5 first pilot picks. Owner rule now:
   verify the list before every batch.
 - Verified next leads (not connected, not invited): rows 10, 11, 12, 13, 15, then 16, 17,
-  18, 20, 22. Owner said go; the 11 are also sent_manually in Neon; sending unpaused 2026-10-30.
+  18, 20, 22. Owner said go; the 11 are also sent_manually in Neon; sending unpaused 2026-10-30. Owner then raised the limit to 20 (secret `LINKEDIN_DAILY_LIMIT=20`); 20 verified leads queued.
 - MARKEYE-151 in progress: send to every linkedin_live lead, same-day refill of skipped
   slots, Slack alert for every step plus Sentry warnings, `/api/alerts/test` false alarm,
   rows 4 and 19 fixed in Neon.
