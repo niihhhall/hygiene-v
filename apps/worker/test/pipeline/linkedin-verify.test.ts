@@ -143,6 +143,12 @@ describe("runLinkedInVerifyDay", () => {
     expect(await status("T-01")).toBe("present_needs_existence_check");
   });
 
+  it("stores a profile of another person as unknown, never as live", async () => {
+    await run(brightData({ 1: live("Someone Else", "Unrelated Bakery") }), 1);
+    const lead = await repo.getLeadByLeadId("T-01");
+    expect((await repo.latestLinkedInResult(lead?.id ?? ""))?.status).toBe("linkedin_unknown");
+  });
+
   it("marks a lead whose Airtable write failed so it is not sent before it syncs", async () => {
     const failing: ReviewSink = {
       syncLead: () => Promise.reject(new Error("airtable down")),

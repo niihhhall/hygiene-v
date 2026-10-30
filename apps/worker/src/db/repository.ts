@@ -237,6 +237,15 @@ export interface Repository {
    */
   listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]>;
   /**
+   * Updates the lead only while its LinkedIn link, name, company and LinkedIn status are still
+   * the given values (one conditional write). Null when someone changed them meanwhile.
+   */
+  updateLeadIfUnchanged(
+    id: string,
+    expected: Pick<LeadRow, "linkedinUrl" | "fullName" | "companyName" | "linkedinStatus">,
+    patch: LeadPatch,
+  ): Promise<LeadRow | null>;
+  /**
    * A lead that is the same person as a new Airtable row (MARKEYE-153): same LinkedIn link,
    * or same full name and company (case and spacing ignored). Null when none.
    */

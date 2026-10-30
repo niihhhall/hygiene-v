@@ -277,6 +277,30 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
       .limit(limit);
   }
 
+  async updateLeadIfUnchanged(
+    id: string,
+    expected: Pick<LeadRow, "linkedinUrl" | "fullName" | "companyName" | "linkedinStatus">,
+    patch: LeadPatch,
+  ): Promise<LeadRow | null> {
+    const url = expected.linkedinUrl;
+    const name = expected.fullName;
+    const company = expected.companyName;
+    const [row] = await this.db
+      .update(leads)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(
+        and(
+          eq(leads.id, id),
+          url === null ? isNull(leads.linkedinUrl) : eq(leads.linkedinUrl, url),
+          name === null ? isNull(leads.fullName) : eq(leads.fullName, name),
+          company === null ? isNull(leads.companyName) : eq(leads.companyName, company),
+          eq(leads.linkedinStatus, expected.linkedinStatus),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
   async listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
     return this.db
       .select()

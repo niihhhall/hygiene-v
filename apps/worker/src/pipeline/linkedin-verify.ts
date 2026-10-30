@@ -31,6 +31,8 @@ export interface VerifyLeadResult {
   leadId: string;
   outcome: VerifyOutcome;
   status: LinkedInStatus | null;
+  /** Airtable write right after the check, when the status changed. */
+  airtable?: "synced" | "failed" | "skipped";
 }
 
 export interface VerifyDaySummary {
@@ -76,19 +78,53 @@ export async function verifyOneLinkedIn(
   // Always a fresh read: a cached login wall or error must not decide a retry.
   const lookup = await lookupLinkedInProfile(url, bd, ctx, { force: true });
   const c = classifyLinkedIn(lookup);
-  // The owner may have changed the link or name while Bright Data worked: then this answer
-  // is about another profile, so it is stored for the record but not applied.
-  const now = await s.repo.getLeadById(lead.id);
-  const stale =
-    !now ||
-    normalizeLinkedInUrl(now.linkedinUrl)?.url !== url ||
-    now.fullName !== lead.fullName ||
-    now.companyName !== lead.companyName ||
-    now.linkedinStatus !== "present_needs_existence_check";
+  const match = c.profile ? matchProfile(lead, c.profile) : null;
+  const d = decideVerification(c.status, match, failedBefore);
+  const expected = {
+    linkedinUrl: lead.linkedinUrl,
+    fullName: lead.fullName,
+    companyName: lead.companyName,
+    linkedinStatus: lead.linkedinStatus,
+  };
+  const retry = { leadId: lead.leadId, outcome: "retry" as const, status: null };
+
+  if (d.status === null) {
+    // Unreadable for the first time: stored so tomorrow's try knows, nothing else changes.
+    await storeResult(s, lead.id, c, c.status);
+    return retry;
+  }
+  const notes = [d.note, c.reason ? `linkedin: ${c.reason}` : null].filter(
+    (n): n is string => n !== null,
+  );
+  // One conditional write: if the owner changed the link, name, firm or status while Bright
+  // Data worked, nothing is applied and nothing is stored (the answer is about the old
+  // values, and a stored "live" could be reused later). The lead is checked again tomorrow.
+  const updated = await s.repo.updateLeadIfUnchanged(lead.id, expected, {
+    linkedinStatus: d.status,
+    ...(url !== lead.linkedinUrl ? { linkedinUrl: url } : {}),
+    ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
+    ...(d.outcome === "review" ? { nextAction: "manual_review" } : {}),
+    // Not sent before Airtable shows the new status; cleared by the sync right after.
+    airtableSyncStatus: "pending",
+  });
+  if (!updated) return retry;
+  // The stored result carries the match decision: a profile of another person is never
+  // stored as live, so no later run can reuse it as a match.
+  await storeResult(s, lead.id, c, d.status);
+  const airtable = await syncOne(s, updated.leadId);
+  return { leadId: lead.leadId, outcome: d.outcome, status: d.status, airtable };
+}
+
+async function storeResult(
+  s: HygieneServices,
+  leadUuid: string,
+  c: ReturnType<typeof classifyLinkedIn>,
+  status: LinkedInStatus,
+): Promise<void> {
   await s.repo.insertLinkedInResult({
-    leadId: lead.id,
+    leadId: leadUuid,
     provider: s.mode === "live" ? "brightdata" : "brightdata:dry_run",
-    status: c.status,
+    status: status === "missing" || status === "present_needs_existence_check" ? c.status : status,
     profileFullName: c.profile?.fullName ?? null,
     profileTitle: c.profile?.currentTitle ?? null,
     profileCompany: c.profile?.currentCompany ?? null,
@@ -99,61 +135,39 @@ export async function verifyOneLinkedIn(
     rawResponse: c.raw ?? null,
     checkedAt: new Date(s.clock.now()),
   });
-  if (stale) return { leadId: lead.leadId, outcome: "retry", status: null };
-  const match = c.profile ? matchProfile(lead, c.profile) : null;
-  const d = decideVerification(c.status, match, failedBefore);
-  if (d.status !== null) {
-    const notes = [d.note, c.reason ? `linkedin: ${c.reason}` : null].filter(
-      (n): n is string => n !== null,
-    );
-    await s.repo.updateLead(lead.id, {
-      linkedinStatus: d.status,
-      ...(url !== lead.linkedinUrl ? { linkedinUrl: url } : {}),
-      ...(notes.length ? { notes: mergeNotes(lead.notes, notes) } : {}),
-      ...(d.outcome === "review" ? { nextAction: "manual_review" } : {}),
-    });
-  }
-  return { leadId: lead.leadId, outcome: d.outcome, status: d.status };
 }
 
-/** Writes the checked leads to Airtable and records each lead's sync status. */
-async function syncChecked(
+/** Writes one lead to Airtable right after its check; a failure is retried next run. */
+async function syncOne(
   s: HygieneServices,
-  leadIds: readonly string[],
-): Promise<{ synced: number; failed: number }> {
+  leadId: string,
+): Promise<"synced" | "failed" | "skipped"> {
   const review = s.review;
-  if (!review) return { synced: 0, failed: 0 };
-  let synced = 0;
-  let failed = 0;
-  for (const leadId of leadIds) {
-    const lead = await s.repo.getLeadByLeadId(leadId);
-    if (!lead) continue;
-    try {
-      const r = await review.syncLead(leadId, { ...s.ctx, leadId: lead.id });
-      await s.repo.updateLead(lead.id, {
-        airtableSyncStatus: r.status,
-        ...(r.status === "synced"
-          ? {
-              lastSyncedAt: new Date(s.clock.now()),
-              airtableRecordId: r.recordId ?? lead.airtableRecordId,
-            }
-          : {}),
-      });
-      if (r.status === "synced") synced++;
-      else failed++;
-    } catch (error) {
-      s.logger.warn("airtable sync failed after linkedin check", { leadId, error });
-      // Not eligible for outreach until synced: the owner's switch is read in Airtable.
-      await s.repo.updateLead(lead.id, { airtableSyncStatus: "failed" });
-      failed++;
-    }
+  const lead = await s.repo.getLeadByLeadId(leadId);
+  if (!review || !lead) return "skipped";
+  try {
+    const r = await review.syncLead(leadId, { ...s.ctx, leadId: lead.id });
+    await s.repo.updateLead(lead.id, {
+      airtableSyncStatus: r.status,
+      ...(r.status === "synced"
+        ? {
+            lastSyncedAt: new Date(s.clock.now()),
+            airtableRecordId: r.recordId ?? lead.airtableRecordId,
+          }
+        : {}),
+    });
+    return r.status === "synced" ? "synced" : "failed";
+  } catch (error) {
+    s.logger.warn("airtable sync failed after linkedin check", { leadId, error });
+    // Not eligible for outreach until synced: the owner's switch is read in Airtable.
+    await s.repo.updateLead(lead.id, { airtableSyncStatus: "failed" });
+    return "failed";
   }
-  return { synced, failed };
 }
 
 /**
- * One day: pick the next `limit` unchecked leads, check each in its own step, sync them to
- * Airtable, post the summary. Leads whose earlier Airtable write failed are retried first.
+ * One day: pick the next `limit` unchecked leads, check each in its own step (each written to
+ * Airtable right after its check), retry earlier Airtable writes that failed, post the summary.
  */
 export async function runLinkedInVerifyDay(
   s: HygieneServices,
@@ -170,18 +184,28 @@ export async function runLinkedInVerifyDay(
   for (const p of picked)
     results.push(await steps.run(`verify-${p.leadId}`, () => verifyOneLinkedIn(s, p.id)));
 
-  const retrySync = await steps.run("pick-failed-syncs", async () =>
-    (await s.repo.listLeadsBySyncStatus("failed", 50))
-      .filter(
-        (l) =>
-          l.hygieneStatus !== "complete" && l.linkedinStatus !== "present_needs_existence_check",
-      )
-      .map((l) => l.leadId),
-  );
-  const changed = results.filter((r) => r.status !== null).map((r) => r.leadId);
-  const airtable = await steps.run("airtable-sync", () =>
-    syncChecked(s, [...new Set([...retrySync, ...changed])]),
-  );
+  // Leads checked earlier whose Airtable write failed or never ran (a run stopped between the
+  // check and its write): written now. The hygiene sweep only covers finished hygiene runs.
+  const tried = new Set(results.map((r) => r.leadId));
+  const recovered = await steps.run("airtable-recovery", async () => {
+    const due = [
+      ...(await s.repo.listLeadsBySyncStatus("failed", 50)),
+      ...(await s.repo.listLeadsBySyncStatus("pending", 50)),
+    ].filter(
+      (l) =>
+        !tried.has(l.leadId) &&
+        l.hygieneStatus !== "complete" &&
+        l.linkedinStatus !== "present_needs_existence_check",
+    );
+    const out: ("synced" | "failed" | "skipped")[] = [];
+    for (const l of due) out.push(await syncOne(s, l.leadId));
+    return out;
+  });
+  const writes = [...results.map((r) => r.airtable), ...recovered];
+  const airtable = {
+    synced: writes.filter((w) => w === "synced").length,
+    failed: writes.filter((w) => w === "failed").length,
+  };
 
   const counts: VerifyCounts = {
     checked: results.length,

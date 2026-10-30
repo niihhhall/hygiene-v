@@ -116,6 +116,53 @@ export async function fetchOwnerChangedRows(
   return out;
 }
 
+// TODO(confirm-schema): Airtable get record.
+const RecordSchema = z
+  .object({
+    id: z.string(),
+    fields: z
+      .object({
+        full_name: text,
+        job_title: text,
+        company_name: text,
+        company_domain: text,
+        linkedin_url: text,
+        linkedin_status: text,
+      })
+      .loose(),
+  })
+  .loose();
+
+/** The watched values of one row as they are right now (read just before we write it). */
+export async function fetchWatchedFields(
+  cfg: AirtableConfig,
+  recordId: string,
+  ctx: CallContext,
+): Promise<OwnerChangedRow["fields"]> {
+  const q = new URLSearchParams();
+  for (const f of WATCHED_FIELDS) q.append("fields[]", f);
+  const res = await callProvider(ctx, {
+    provider: "airtable",
+    endpoint: "/v0/{base}/{table}/{record}",
+    method: "GET",
+    url: `${tableUrl(cfg)}/${encodeURIComponent(recordId)}?${q.toString()}`,
+    headers: { authorization: `Bearer ${cfg.apiToken}` },
+    payload: { recordId },
+    cacheTtlMs: 0,
+  });
+  const parsed = RecordSchema.safeParse(res.body);
+  if (!parsed.success) throw new Error("unreadable Airtable record");
+  const f = parsed.data.fields;
+  return {
+    full_name: f.full_name,
+    job_title: f.job_title,
+    company_name: f.company_name,
+    company_domain: f.company_domain,
+    linkedin_url: f.linkedin_url,
+    linkedin_status: f.linkedin_status,
+  };
+}
+
 /** Writes our lead id into a row the owner created, so later syncs update that same row. */
 export async function setAirtableLeadId(
   cfg: AirtableConfig,

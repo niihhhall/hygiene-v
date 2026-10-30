@@ -22,7 +22,9 @@ import type { NewAirtableChange } from "../db/repository";
 import type { LeadRow } from "../db/schema";
 import type { AirtableConfig } from "../services/airtable.service";
 import {
+  WATCHED_FIELDS,
   fetchOwnerChangedRows,
+  fetchWatchedFields,
   setAirtableLeadId,
   type OwnerChangedRow,
 } from "../services/airtable-import.service";
@@ -103,9 +105,15 @@ async function applyNewRow(
   row: OwnerChangedRow,
 ): Promise<Applied> {
   const none: Applied = { recordId: row.recordId, syncLeadId: null, kind: null };
-  // A retry after a half-done create must not see its own lead as a duplicate.
+  // A retry after a half-done create must not see its own lead as a duplicate. The owner may
+  // have corrected the row since, so his values are applied first, then the create finishes.
+  // Counted as created: the first attempt never reached Slack.
   const own = await s.repo.getLeadByLeadId(airtableLeadId(row.recordId));
-  if (own) return finishCreated(s, cfg, own, row);
+  if (own) {
+    await applyEdit(s, own, row);
+    await finishCreated(s, cfg, own, row);
+    return { recordId: row.recordId, syncLeadId: own.leadId, kind: "created" };
+  }
 
   const plan = planNewRow(row);
   if (plan.kind === "needs_details") {
@@ -158,7 +166,7 @@ async function applyNewRow(
 }
 
 const sameFields = (a: OwnerChangedRow["fields"], b: OwnerChangedRow["fields"]) =>
-  (Object.keys(a) as (keyof typeof a)[]).every((k) => a[k] === b[k]);
+  WATCHED_FIELDS.every((k) => a[k] === b[k]);
 
 export async function runAirtableImport(
   s: HygieneServices,
@@ -189,16 +197,17 @@ export async function runAirtableImport(
   const { synced, deferred } = await steps.run("sync-back", async () => {
     const review = s.review;
     if (!review) return { synced: [] as string[], deferred: 0 };
-    // Read again: an owner edit made while this run worked must not be overwritten.
-    const now = new Map((await fetchOwnerChangedRows(cfg, s.ctx)).map((r) => [r.recordId, r]));
     const before = new Map(rows.map((r) => [r.recordId, r]));
     const done: string[] = [];
     let waited = 0;
     for (const a of applied) {
       if (!a.syncLeadId) continue;
+      // Each row is read again right before it is written: an owner edit made while this run
+      // worked is not overwritten; it waits for the next run. Airtable has no conditional
+      // write, so a few milliseconds between this read and the write remain.
       const was = before.get(a.recordId);
-      const fresh = now.get(a.recordId);
-      if (was && fresh && !sameFields(was.fields, fresh.fields)) {
+      const fresh = await fetchWatchedFields(cfg, a.recordId, s.ctx).catch(() => null);
+      if (!fresh || (was && !sameFields(was.fields, fresh))) {
         waited++;
         continue;
       }

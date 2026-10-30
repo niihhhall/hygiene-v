@@ -225,6 +225,23 @@ export class MemoryRepository implements Repository {
     );
   }
 
+  async updateLeadIfUnchanged(
+    id: string,
+    expected: Pick<LeadRow, "linkedinUrl" | "fullName" | "companyName" | "linkedinStatus">,
+    patch: LeadPatch,
+  ): Promise<LeadRow | null> {
+    const cur = this.leads.get(id);
+    if (cur === undefined) return null;
+    if (
+      cur.linkedinUrl !== expected.linkedinUrl ||
+      cur.fullName !== expected.fullName ||
+      cur.companyName !== expected.companyName ||
+      cur.linkedinStatus !== expected.linkedinStatus
+    )
+      return null;
+    return this.updateLead(id, patch);
+  }
+
   listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
     const rows = [...this.leads.values()]
       .filter(

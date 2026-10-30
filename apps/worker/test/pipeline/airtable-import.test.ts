@@ -36,6 +36,15 @@ const row = (over: {
   },
 });
 
+/** Airtable "get record" answer: the same row as in the list, as it is right now. */
+function recordAnswer(records: unknown[], payload: unknown) {
+  const id = (payload as { recordId?: string }).recordId;
+  const rec = (records as { id: string; fields: Record<string, unknown> }[]).find(
+    (r) => r.id === id,
+  );
+  return { status: 200, body: { id: id ?? "rec", fields: rec?.fields ?? {} } };
+}
+
 const leadView = {
   fullName: "Jane Doe",
   jobTitle: "Owner",
@@ -168,6 +177,8 @@ describe("runAirtableImport", () => {
         patched.push(payload);
         return { status: 200, body: { records: [] } };
       }
+      if (provider === "airtable" && endpoint === "/v0/{base}/{table}/{record}")
+        return recordAnswer(records, payload);
       return dryRunFixtures.respond(provider, endpoint, payload);
     },
   });
@@ -268,6 +279,8 @@ describe("runAirtableImport", () => {
           patched.push(payload);
           return { status: 200, body: { records: [] } };
         }
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/{record}")
+          return recordAnswer(records, payload);
         return dryRunFixtures.respond(provider, endpoint, payload);
       },
     };
@@ -281,23 +294,27 @@ describe("runAirtableImport", () => {
     ).rejects.toThrow();
     fail = false;
     const second = await runAirtableImport(s, cfg, inlineSteps, () => Promise.resolve(true));
-    expect(second.counts.duplicates).toBe(0);
+    expect(second.counts).toMatchObject({ duplicates: 0, created: 1 });
     expect(patched).toEqual([{ recordId: "recNew", leadId: "AT-recNew" }]);
     expect(synced).toEqual(["AT-recNew"]);
   });
 
   it("does not sync back a row the owner edited again during the run", async () => {
-    let reads = 0;
+    // The list says "Acme Ledger"; by the time we write, the owner typed "Acme Ledger CPA".
     const moving: FixtureResponder = {
       respond(provider, endpoint, payload) {
-        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/owner-changes") {
-          reads++;
-          const company = reads === 1 ? "Acme Ledger" : "Acme Ledger CPA";
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/owner-changes")
           return {
             status: 200,
-            body: { records: [{ id: "rec1", fields: { lead_id: "L-1", company_name: company } }] },
+            body: {
+              records: [{ id: "rec1", fields: { lead_id: "L-1", company_name: "Acme Ledger" } }],
+            },
           };
-        }
+        if (provider === "airtable" && endpoint === "/v0/{base}/{table}/{record}")
+          return {
+            status: 200,
+            body: { id: "rec1", fields: { company_name: "Acme Ledger CPA" } },
+          };
         return dryRunFixtures.respond(provider, endpoint, payload);
       },
     };
@@ -309,6 +326,26 @@ describe("runAirtableImport", () => {
     const summary = await runAirtableImport(s, cfg, inlineSteps, () => Promise.resolve(true));
     expect(summary).toMatchObject({ deferred: 1, synced: [] });
     expect(synced).toEqual([]);
+    // The first value was copied; the newer one waits for the next run (not overwritten).
+    expect((await repo.getLeadByLeadId("L-1"))?.companyName).toBe("Acme Ledger");
+  });
+
+  it("finishing a half-done create also applies the owner's later correction", async () => {
+    const created = await repo.upsertLead(
+      normalizedLead({ lead_id: "AT-recNew", full_name: "New Persn", company_name: "Firm" }),
+    );
+    const summary = await run([
+      {
+        id: "recNew",
+        fields: { full_name: "New Person", company_name: "Firm", linkedin_url: URL1 },
+      },
+    ]);
+    expect(summary.counts.created).toBe(1);
+    expect(await repo.getLeadById(created.lead.id)).toMatchObject({
+      fullName: "New Person",
+      airtableRecordId: "recNew",
+    });
+    expect(synced).toEqual(["AT-recNew"]);
   });
 
   it("refuses a duplicate new row and notes it only once", async () => {
