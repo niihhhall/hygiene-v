@@ -15,7 +15,8 @@ export interface SlackConfig {
   webhookUrl: string;
 }
 
-export type SlackAlertKind = "acceptance" | "summary" | "tracking_stopped";
+export type SlackAlertKind =
+  "acceptance" | "summary" | "tracking_stopped" | "plan" | "sent" | "failed" | "stopped" | "test";
 
 export interface SlackMeta {
   kind: SlackAlertKind;

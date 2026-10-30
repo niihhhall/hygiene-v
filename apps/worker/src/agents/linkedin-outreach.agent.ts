@@ -286,6 +286,73 @@ export function trackingStoppedMessage(reason: TrackingStopReason, live: boolean
   return `${prefix(live)}LinkedIn outreach stopped: ${why}. No more requests are sent and acceptances are no longer tracked.`;
 }
 
+/** Plain words for each stop, as the owner reads them in Slack. */
+const STOP_LABELS: Record<OutreachStopReason, string> = {
+  paused: "sending is paused (LINKEDIN_OUTREACH_PAUSED)",
+  trial_ended: "the HeyReach trial has ended",
+  heyreach_auth: "HeyReach refused the API key",
+  day_stopped: "sending was stopped earlier today",
+  outside_window: "outside today's send window",
+  daily_limit: "today's limit is reached",
+  campaign_not_running: "the HeyReach campaign is not running",
+  account_warning: "HeyReach reports a warning on the LinkedIn account (limit or cooldown)",
+  heyreach_unavailable: "HeyReach is not answering",
+  airtable_unavailable: "Airtable could not be read",
+};
+
+/** Stops that are a normal end of the day, not a problem. */
+const ROUTINE_STOPS: ReadonlySet<OutreachStopReason> = new Set(["daily_limit", "outside_window"]);
+
+export function isRoutineStop(reason: OutreachStopReason): boolean {
+  return ROUTINE_STOPS.has(reason);
+}
+
+export interface LeadLabelView {
+  fullName: string | null;
+  companyName: string | null;
+}
+
+function leadLabel(lead: LeadLabelView): string {
+  const fullName = lead.fullName?.trim() ?? "";
+  const name = fullName === "" ? "A lead" : fullName;
+  const company = lead.companyName?.trim() ?? "";
+  return company === "" ? name : `${name} (${company})`;
+}
+
+/** Morning line: how many requests are planned today, or why none are. */
+export function planMessage(
+  date: string,
+  planned: number,
+  firstAt: string | null,
+  stop: OutreachStopReason | null,
+  live: boolean,
+): string {
+  if (stop && !isRoutineStop(stop))
+    return `${prefix(live)}LinkedIn outreach ${date}: nothing planned, ${STOP_LABELS[stop]}.`;
+  if (planned === 0)
+    return `${prefix(live)}LinkedIn outreach ${date}: no leads left to send. Account OK.`;
+  const first = firstAt ? `, first at ${firstAt}` : "";
+  return `${prefix(live)}LinkedIn outreach ${date}: ${String(planned)} requests planned${first}. Account OK.`;
+}
+
+export function sentMessage(lead: LeadLabelView, live: boolean): string {
+  return `${prefix(live)}LinkedIn request sent: ${leadLabel(lead)}.`;
+}
+
+export function failedMessage(lead: LeadLabelView, detail: string | null, live: boolean): string {
+  const why = detail?.trim() ? `: ${detail.trim()}` : "";
+  return `${prefix(live)}LinkedIn request failed for ${leadLabel(lead)}${why}.`;
+}
+
+export function stopMessage(
+  reason: OutreachStopReason,
+  detail: string | null,
+  live: boolean,
+): string {
+  const extra = detail?.trim() ? ` (${detail.trim()})` : "";
+  return `${prefix(live)}LinkedIn sending stopped for today: ${STOP_LABELS[reason]}${extra}. Leads not sent go back in the queue.`;
+}
+
 export function summaryMessage(
   counts: Partial<Record<LiRequestStatus, number>>,
   live: boolean,
