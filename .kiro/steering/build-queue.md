@@ -61,7 +61,7 @@ to date after every piece of work (see `conventions.md`).
   for it on 2026-10-26; MARKEYE-95 records the decision before any code.
 - `main` is green. `pnpm check` passes (about 694 tests after PR #9). The dry run is deterministic and needs no
   network.
-- Merged: PR #1 to #12. PR #12 (alert test crash reaches Cloudflare Issues, 2026-10-30). PR #11 (every verified lead, refill, alerts, alert test, 2026-10-30). PR #10 (weekends, outreach live, 2026-10-30). PR #9 (M9 LinkedIn outreach, dry run, 2026-10-30). PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
+- Merged: PR #1 to #13. PR #13 (daily LinkedIn check + Airtable to Neon, 2026-10-30, 39 bot findings fixed or answered, 756 tests; migration 0003 applied). PR #12 (alert test crash reaches Cloudflare Issues, 2026-10-30). PR #11 (every verified lead, refill, alerts, alert test, 2026-10-30). PR #10 (weekends, outreach live, 2026-10-30). PR #9 (M9 LinkedIn outreach, dry run, 2026-10-30). PR #8 (MARKEYE-102, 2026-10-27): LinkedIn check, founder search,
   email finders, published-address step, run-rows, approve-email, tools:screen; 24 bot
   findings fixed, none new on the second pass. PR #5: Bright Data timeout fix. PR #6: Sentry, with three privacy fixes
   from the bots (stays off without scrub hooks, no request data collected, DB query params
@@ -148,10 +148,10 @@ to date after every piece of work (see `conventions.md`).
    linkedin_live lead (no ready_for_phase_2 filter), same-day refill of skipped slots, Slack
    alerts for every step, Sentry warnings, `/api/alerts/test` false alarm. Rows 4 and 19 fixed in
    Neon (done).
-   **In progress: MARKEYE-152** (branch `markeye-152-daily-linkedin-check`): daily LinkedIn check on the Worker, laptop off. Each send day at 07:00 New York the next 20 unchecked leads (oldest first) get a Bright Data check with the approved name and company rule; match = `linkedin_live` (joins the 09:00 send), mismatch = manual_review, no profile = not found, unreadable = retried once. Airtable sync right away, one Slack line. Setting `LINKEDIN_VERIFY_DAILY` (default 20). No PhantomBuster (owner, 2026-10-30).
-   **In progress: MARKEYE-153** (same PR): Airtable to Neon every 30 minutes. An owner edit (value differs from Neon and changed after our last sync) is copied into Neon; watched fields full_name, job_title, company_name, company_domain, linkedin_url, linkedin_status. New link alone = unchecked again (07:00 check); link plus linkedin_live = trusted (owner chose A+B). New Airtable rows become new leads after a duplicate check. Every change logged in a new Neon table `airtable_changes`.
+   **Done: MARKEYE-152** (PR #13) (branch `markeye-152-daily-linkedin-check`): daily LinkedIn check on the Worker, laptop off. Each send day at 07:00 New York the next 20 unchecked leads (oldest first) get a Bright Data check with the approved name and company rule; match = `linkedin_live` (joins the 09:00 send), mismatch = manual_review, no profile = not found, unreadable = retried once. Airtable sync right away, one Slack line. Setting `LINKEDIN_VERIFY_DAILY` (default 20). No PhantomBuster (owner, 2026-10-30).
+   **Done: MARKEYE-153** (PR #13): Airtable to Neon every 30 minutes. An owner edit (value differs from Neon and changed after our last sync) is copied into Neon; watched fields full_name, job_title, company_name, company_domain, linkedin_url, linkedin_status. New link alone = unchecked again (07:00 check); link plus linkedin_live = trusted (owner chose A+B). New Airtable rows become new leads after a duplicate check. Every change logged in a new Neon table `airtable_changes`.
    Remaining:
-   1. MARKEYE-152 + 153 PR, bots, owner merge, deploy, first runs checked in Slack, real test on rows 4 and 19.
+   1. MARKEYE-154: free plan allows 50 calls per Worker run; the 2026-10-30 day run failed at the 11th lead. Daily limit is 5 until PR #14 splits the work into small steps. First Airtable import and daily check runs to be checked in Slack.
    2. MARKEYE-151 PR, bots, merge, deploy, then the alert test with the owner.
    4. LinkedIn check for rows 41 to 243 in batches of 40; each live lead joins the queue.
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.

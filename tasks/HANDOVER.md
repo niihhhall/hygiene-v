@@ -160,3 +160,9 @@ Done on 2026-10-30:
 - Migrations are not applied, so a deploy before `pnpm db:migrate` will fail on the new table.
 - Some ban risk remains even at 20 a day. The 5-lead pilot is the check.
 - The HeyReach daily limit in its own settings should match 20; our code caps at 20 either way.
+
+## Update 2026-10-30 evening
+
+- PR #13 merged (`868bb00`): daily LinkedIn check of the next 20 leads at 07:00 New York (MARKEYE-152) and Airtable edits and new rows to Neon every 30 minutes at :15/:45 (MARKEYE-153). Migration 0003 applied (table `airtable_changes`). Deployed.
+- MARKEYE-154 open: Cloudflare free plan allows 50 outside calls per Worker run. The first 20-lead day run failed after planning 10. `LINKEDIN_DAILY_LIMIT` is 5 until PR #14 splits the work into small steps. Owner cannot pay for Workers Paid.
+
