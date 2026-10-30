@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRepository } from "../../src/db/memory-repository";
+import { ResponseShapeError } from "../../src/lib/errors";
 import { noopLogger } from "../../src/lib/logger";
 import {
   OUTREACH_OWNED_FIELDS,
+  SENT_MANUALLY_MAX_PAGES,
   formulaString,
   listOwnerSentManually,
   readOwnerFields,
@@ -181,5 +183,20 @@ describe("listOwnerSentManually", () => {
     );
     expect(urlOf(f, 0).searchParams.getAll("fields[]")).toEqual(["lead_id"]);
     expect(urlOf(f, 1).searchParams.get("offset")).toBe("next");
+  });
+
+  it("throws instead of returning a partial list past the page cap", async () => {
+    const f = vi.fn<typeof fetch>(() =>
+      Promise.resolve(json(200, { records: [{ fields: { lead_id: "L-1" } }], offset: "more" })),
+    );
+    const { ctx } = live(f);
+    await expect(listOwnerSentManually(cfg, ctx)).rejects.toBeInstanceOf(ResponseShapeError);
+    expect(f).toHaveBeenCalledTimes(SENT_MANUALLY_MAX_PAGES);
+  });
+
+  it("throws on an unreadable page", async () => {
+    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, { records: "nope" })));
+    const { ctx } = live(f);
+    await expect(listOwnerSentManually(cfg, ctx)).rejects.toBeInstanceOf(ResponseShapeError);
   });
 });

@@ -13,7 +13,7 @@
  */
 import type { LiRequestStatus } from "@hygiene/shared";
 import { z } from "zod";
-import { HttpError, TimeoutError } from "../lib/errors";
+import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
 import type { OwnerFields } from "../agents/linkedin-outreach.agent";
 import { AIRTABLE_BATCH_SIZE, type AirtableConfig } from "./airtable.service";
 import { callProvider, type CallContext } from "./provider-client";
@@ -160,7 +160,8 @@ export async function writeOutreachFields(
 
 /**
  * External lead ids whose Airtable `li_request_status` the owner set to `sent_manually`.
- * Reads pages of 100 up to SENT_MANUALLY_MAX_PAGES. Throws on a failed call.
+ * Reads pages of 100 up to SENT_MANUALLY_MAX_PAGES. Throws on a failed call, an unreadable
+ * page, or more pages than that (never returns a partial list).
  */
 export async function listOwnerSentManually(
   cfg: AirtableConfig,
@@ -184,13 +185,17 @@ export async function listOwnerSentManually(
       cacheTtlMs: 0,
     });
     const parsed = RecordsSchema.safeParse(res.body);
-    if (!parsed.success) break;
+    // A partial list would let planning overwrite the marks it missed, so fail closed.
+    if (!parsed.success) throw new ResponseShapeError("airtable", "unreadable sent_manually page");
     for (const r of parsed.data.records) {
       const id = text.parse(r.fields["lead_id"]);
       if (id) ids.push(id);
     }
     offset = parsed.data.offset ?? null;
-    if (!offset) break;
+    if (!offset) return ids;
   }
-  return ids;
+  throw new ResponseShapeError(
+    "airtable",
+    `more than ${String(SENT_MANUALLY_MAX_PAGES)} pages of sent_manually marks`,
+  );
 }

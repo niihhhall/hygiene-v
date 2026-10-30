@@ -16,7 +16,7 @@
  */
 import { z } from "zod";
 import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
-import { HttpError, TimeoutError } from "../lib/errors";
+import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
 import { sha256Hex } from "../lib/utils";
 import { callProvider, type CallContext } from "./provider-client";
 
@@ -124,6 +124,14 @@ export interface HeyReachCampaignLead {
   leadCampaignStatusMessage: string | null;
 }
 
+export interface HeyReachCampaignLeadsPage {
+  /** Items that parsed; malformed ones are dropped. */
+  items: HeyReachCampaignLead[];
+  /** Items HeyReach returned on this page, malformed ones included (drives paging). */
+  pageSize: number;
+  totalCount: number;
+}
+
 /** A profile URL is personal data: only its hash is stored in provider_responses. */
 export function profileHash(profileUrl: string): Promise<string> {
   return sha256Hex(`linkedin:${profileUrl.trim().toLowerCase()}`);
@@ -226,7 +234,10 @@ export async function isConnection(
     cacheTtlMs: 0,
   });
   const parsed = IsConnectionSchema.safeParse(res.body);
-  return parsed.success ? parsed.data.isConnection : false;
+  // An unreadable answer is not "not connected": throw so the caller defers the send or
+  // the expiry instead of acting on a guess.
+  if (!parsed.success) throw new ResponseShapeError("heyreach", "unreadable IsConnection answer");
+  return parsed.data.isConnection;
 }
 
 /**
@@ -286,7 +297,7 @@ export async function getCampaignLeads(
   offset: number,
   limit: number,
   ctx: CallContext,
-): Promise<{ items: HeyReachCampaignLead[]; totalCount: number }> {
+): Promise<HeyReachCampaignLeadsPage> {
   const body = { campaignId: campaignNumber(cfg), offset, limit };
   const res = await callProvider(ctx, {
     provider: "heyreach",
@@ -299,8 +310,9 @@ export async function getCampaignLeads(
     cacheTtlMs: 0,
   });
   const page = CampaignLeadsPageSchema.safeParse(res.body);
-  if (!page.success) return { items: [], totalCount: 0 };
-  const items = (page.data.items ?? []).flatMap((item) => {
+  if (!page.success) return { items: [], pageSize: 0, totalCount: 0 };
+  const raw = page.data.items ?? [];
+  const items = raw.flatMap((item) => {
     const l = CampaignLeadSchema.safeParse(item);
     if (!l.success) return [];
     return [
@@ -313,7 +325,7 @@ export async function getCampaignLeads(
       },
     ];
   });
-  return { items, totalCount: page.data.totalCount ?? items.length };
+  return { items, pageSize: raw.length, totalCount: page.data.totalCount ?? raw.length };
 }
 
 /** Webhook event types the scout acts on (one webhook per type in HeyReach). */
@@ -404,7 +416,11 @@ export function classifyHeyReachError(error: unknown): HeyReachError | null {
       message: detail === "" ? `HTTP ${String(error.status)}` : detail.slice(0, 500),
     };
   }
-  if (error instanceof TimeoutError || error instanceof TypeError)
+  if (
+    error instanceof TimeoutError ||
+    error instanceof TypeError ||
+    error instanceof ResponseShapeError
+  )
     return { kind: "unavailable", status: null, message: error.message };
   return null;
 }

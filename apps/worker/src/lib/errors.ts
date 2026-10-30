@@ -20,6 +20,21 @@ export class TimeoutError extends Error {
   }
 }
 
+/**
+ * A provider answered 2xx with a body we cannot read, or an answer that is known to be
+ * incomplete. The caller treats it like an unavailable provider (fail closed), never as a
+ * confirmed negative answer.
+ */
+export class ResponseShapeError extends Error {
+  override readonly name = "ResponseShapeError";
+  constructor(
+    readonly provider: string,
+    message: string,
+  ) {
+    super(`${provider}: ${message}`);
+  }
+}
+
 /** Thrown when env validation fails. Lists variable names only, never values. */
 export class EnvError extends Error {
   override readonly name = "EnvError";

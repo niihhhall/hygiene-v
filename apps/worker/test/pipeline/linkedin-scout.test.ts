@@ -306,6 +306,33 @@ describe("scout: owner marks and campaign leads", () => {
   });
 });
 
+describe("failed Airtable writes", () => {
+  it("the scout writes Airtable again for a row whose last write failed", async () => {
+    const { s, repo, fixtures, steps } = setup();
+    const lead = await withRow(repo, 1, "sent");
+    await repo.upsertOutreach(lead.id, "dry_run", { airtableSyncStatus: "failed" });
+    await withRow(repo, 2, "sent");
+    const summary = await runScout(s, steps, { summary: false });
+    expect(summary.airtableRetried).toBe(1);
+    expect(airtableWrites(fixtures)).toEqual([{ leadId: "T-01", status: "sent" }]);
+    expect((await rowOf(repo, 1))?.airtableSyncStatus).toBe("synced");
+    await runScout(s, steps, { summary: false });
+    expect(airtableWrites(fixtures)).toHaveLength(1);
+  });
+
+  it("does not retry when the owner's marks cannot be read first", async () => {
+    const { s, repo, fixtures, steps } = setup();
+    const lead = await withRow(repo, 1, "not_sent");
+    await repo.upsertOutreach(lead.id, "dry_run", { airtableSyncStatus: "failed" });
+    fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () => ({
+      status: 503,
+      body: {},
+    }));
+    expect((await runScout(s, steps, { summary: false })).airtableRetried).toBe(0);
+    expect(airtableWrites(fixtures)).toEqual([]);
+  });
+});
+
 describe("missed acceptance alerts", () => {
   it("the scout posts the alert for an accepted lead that never got one, only once", async () => {
     const { s, repo, fixtures, steps } = setup();
@@ -316,6 +343,24 @@ describe("missed acceptance alerts", () => {
     expect((await rowOf(repo, 1))?.alertedAt).not.toBeNull();
     await runScout(s, steps, { summary: false });
     expect(slackPosts(fixtures)).toEqual([{ kind: "acceptance", leadId: "T-01" }]);
+  });
+
+  it("gives the alert claim back when Slack fails, so the next scout posts it once", async () => {
+    const { s, repo, fixtures, steps } = setup();
+    await withRow(repo, 1);
+    fixtures.override("slack", "/incoming-webhook", () => ({ status: 500, body: {} }));
+    const event = { ...accepted, profileUrl: fixtureUrl(1) };
+    expect(await handleHeyReachEvent(s, steps, event)).toMatchObject({
+      outcome: "accepted",
+      alerted: false,
+    });
+    expect((await rowOf(repo, 1))?.alertedAt).toBeNull();
+    fixtures.overrides.delete("slack /incoming-webhook");
+    expect((await runScout(s, steps, { summary: false })).alerts).toBe(1);
+    await runScout(s, steps, { summary: false });
+    // One failed post, then exactly one delivered post.
+    expect(slackPosts(fixtures)).toHaveLength(2);
+    expect((await rowOf(repo, 1))?.alertedAt).not.toBeNull();
   });
 
   it("a retried webhook posts the alert the first attempt never sent", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRepository } from "../../src/db/memory-repository";
-import { HttpError, TimeoutError } from "../../src/lib/errors";
+import { HttpError, ResponseShapeError, TimeoutError } from "../../src/lib/errors";
 import { noopLogger } from "../../src/lib/logger";
 import { dryRunFixtures } from "../../src/services/fixtures";
 import {
@@ -217,8 +217,34 @@ describe("HeyReach adapter (live request shape)", () => {
     const { ctx } = live(f);
     expect(await getCampaign(cfg, ctx)).toEqual({ status: "", accountIds: [] });
     expect(await listAccounts(cfg, ctx)).toEqual([]);
-    expect(await isConnection(cfg, 1001, profileUrl, "scout", ctx)).toBe(false);
-    expect(await getCampaignLeads(cfg, 0, 100, ctx)).toEqual({ items: [], totalCount: 0 });
+    expect(await getCampaignLeads(cfg, 0, 100, ctx)).toEqual({
+      items: [],
+      pageSize: 0,
+      totalCount: 0,
+    });
+  });
+
+  it("throws an unavailable error for an unreadable IsConnection answer", async () => {
+    const f = vi.fn<typeof fetch>(() => Promise.resolve(json(200, { items: "nope" })));
+    const { ctx } = live(f);
+    const error = await isConnection(cfg, 1001, profileUrl, "scout", ctx).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ResponseShapeError);
+    expect(classifyHeyReachError(error)?.kind).toBe("unavailable");
+  });
+
+  it("reports the raw page size when a campaign lead does not parse", async () => {
+    const f = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        json(200, {
+          totalCount: 3,
+          items: [{ profileUrl }, { profileUrl: 42 }, { profileUrl }],
+        }),
+      ),
+    );
+    const { ctx } = live(f);
+    const page = await getCampaignLeads(cfg, 0, 100, ctx);
+    expect(page.items).toHaveLength(2);
+    expect(page.pageSize).toBe(3);
   });
 });
 

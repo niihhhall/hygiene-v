@@ -7,6 +7,7 @@ import { zonedParts } from "../../src/lib/timezone";
 import {
   inlineOutreachSteps,
   planOutreachDay,
+  resetLeftovers,
   runOutreachDay,
   sendOneConnection,
 } from "../../src/pipeline/linkedin-outreach";
@@ -311,6 +312,51 @@ describe("owner switch and requests already sent", () => {
     const retried = await statusOf(repo, "T-02");
     expect(retried?.requestSentAt?.getTime()).toBe(THU_0859 - 60 * MIN);
     expect(retried?.pendingSince?.getTime()).toBe(THU_0859 - 60 * MIN);
+  });
+
+  it("records the current time when a retry on a later day newly adds the lead", async () => {
+    const { s, repo, clock } = await setup({ leads: 1 });
+    await planOutreachDay(s);
+    const lead = await repo.getLeadByLeadId("T-01");
+    // An add attempted three days earlier that HeyReach never took in.
+    if (lead)
+      await repo.upsertOutreach(lead.id, "dry_run", {
+        addAttemptedAt: new Date(THU_0859 - 3 * 24 * 60 * MIN),
+      });
+    clock.advance(2 * MIN);
+    expect((await sendOneConnection(s, "T-01")).status).toBe("sent");
+    const row = await statusOf(repo, "T-01");
+    expect(row?.requestSentAt?.getTime()).toBe(clock.now());
+    expect(row?.pendingSince?.getTime()).toBe(clock.now());
+  });
+
+  it("takes over an owner mark on an earlier day's scheduled row instead of resetting it", async () => {
+    const { s, repo, fixtures, clock } = await setup({ leads: 2 });
+    await planOutreachDay(s);
+    // The owner marks T-01 by hand before the next plan resets the leftover rows.
+    fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () =>
+      ok({ records: [{ fields: { lead_id: "T-01" } }] }),
+    );
+    clock.advance(MON_0859 - clock.now());
+    const plan = await planOutreachDay(s);
+    expect(plan.slots.map((x) => x.leadId)).toEqual(["T-02"]);
+    expect(await statusOf(repo, "T-01")).toMatchObject({ status: "sent_manually" });
+    expect(airtableWrites(fixtures).filter((w) => w.leadId === "T-01")).toEqual([
+      { leadId: "T-01", status: "scheduled" },
+      { leadId: "T-01", status: "sent_manually" },
+    ]);
+  });
+
+  it("leaves leftover scheduled rows alone when the owner's marks cannot be read", async () => {
+    const { s, repo, fixtures } = await setup({ leads: 1 });
+    await planOutreachDay(s);
+    fixtures.override("airtable", "/v0/{base}/{table}/sent-manually", () => ({
+      status: 503,
+      body: {},
+    }));
+    expect(await resetLeftovers(s)).toBe(0);
+    expect(await statusOf(repo, "T-01")).toMatchObject({ status: "scheduled" });
+    expect(airtableWrites(fixtures).map((w) => w.status)).toEqual(["scheduled"]);
   });
 
   it("takes over an owner sent_manually mark before planning, so it is never overwritten", async () => {

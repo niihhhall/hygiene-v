@@ -9,7 +9,7 @@
  * Provider errors never throw out of a send (they become statuses and stops). Database
  * errors throw, so Inngest retries the step. Step outputs are small JSON values.
  */
-import type { LiRequestStatus } from "@hygiene/shared";
+import { LI_REQUEST_STATUSES, type LiRequestStatus } from "@hygiene/shared";
 import {
   acceptanceMessage,
   accountWarning,
@@ -29,7 +29,7 @@ import {
 import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
 import type { OutreachPatch } from "../db/repository";
 import type { LeadRow, LinkedinOutreachRow } from "../db/schema";
-import { HttpError, TimeoutError } from "../lib/errors";
+import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
 import { isWeekday, windowFor, zonedParts, zonedToUtc } from "../lib/timezone";
 import type { Clock } from "../lib/utils";
 import {
@@ -50,6 +50,7 @@ import {
   type HeyReachAccount,
   type HeyReachCampaign,
   type HeyReachCampaignLead,
+  type HeyReachCampaignLeadsPage,
   type HeyReachLead,
 } from "../services/heyreach.service";
 import { storedProviderName, type CallContext } from "../services/provider-client";
@@ -201,9 +202,9 @@ async function resetScheduled(
 }
 
 /**
- * Plans today's sends: hard stops first, then the owner's `sent_manually` marks are taken
- * over from Airtable (so writing `scheduled` never overwrites one; if they cannot be read,
- * nothing is planned), then up to `limit - sent today` leads at random times inside the
+ * Plans today's sends: the owner's `sent_manually` marks are taken over from Airtable first
+ * (so writing `scheduled` or `not_sent` never overwrites one; if they cannot be read,
+ * nothing is reset or planned), then hard stops, then up to `limit - sent today` leads at random times inside the
  * window, marked `scheduled` in Neon and Airtable. Rows already scheduled for today come
  * from an earlier attempt of this step that failed before returning (no slot of it ran),
  * so they are planned again first instead of being dropped. Leftover `scheduled` rows from
@@ -215,18 +216,21 @@ export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayP
   const inWindow = isWeekday(now, s.zone) && now < day.endMs;
   const { stop, sentToday } = await stopFor(s, day, now, inWindow);
 
-  const scheduled = await s.repo.listOutreachByStatus(s.mode, ["scheduled"], MAX_SCHEDULED_ROWS);
-  await resetScheduled(
-    s,
-    scheduled.filter((r) => r.planDay !== day.date),
-  );
+  // Owner marks first: a reset writes `not_sent` to Airtable, which must never replace one.
+  const imported = await importOwnerMarks(s);
+  if (imported !== null) {
+    const scheduled = await s.repo.listOutreachByStatus(s.mode, ["scheduled"], MAX_SCHEDULED_ROWS);
+    await resetScheduled(
+      s,
+      scheduled.filter((r) => r.planDay !== day.date),
+    );
+  }
   if (stop) return { date: day.date, slots: [], stop };
 
   const room = s.dailyLimit - sentToday;
   if (room <= 0) return { date: day.date, slots: [], stop: "daily_limit" };
 
-  if ((await importOwnerMarks(s)) === null)
-    return { date: day.date, slots: [], stop: "airtable_unavailable" };
+  if (imported === null) return { date: day.date, slots: [], stop: "airtable_unavailable" };
 
   // Read again: the owner marks above may have moved some of today's rows.
   const carried = (
@@ -344,7 +348,10 @@ async function providerFailure(
 }
 
 const isProviderError = (e: unknown) =>
-  e instanceof HttpError || e instanceof TimeoutError || e instanceof TypeError;
+  e instanceof HttpError ||
+  e instanceof TimeoutError ||
+  e instanceof TypeError ||
+  e instanceof ResponseShapeError;
 
 function heyreachLead(lead: LeadRow, profileUrl: string): HeyReachLead {
   return {
@@ -461,8 +468,8 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
 
   // (6) mark the attempt, then add the lead (HeyReach sends the plain request)
   const attempted = row.addAttemptedAt !== null;
-  // On a retry the request went out at the first attempt, so that time is the send time.
-  const attemptAt = row.addAttemptedAt ?? new Date(s.clock.now());
+  const nowAt = new Date(s.clock.now());
+  const attemptAt = row.addAttemptedAt ?? nowAt;
   if (!attempted) await s.repo.upsertOutreach(lead.id, s.mode, { addAttemptedAt: attemptAt });
   let counts: AddLeadCounts;
   try {
@@ -473,13 +480,17 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
 
   // (7) persist
   switch (mapAddLeadsResult(counts, attempted)) {
-    case "sent":
+    case "sent": {
+      // Newly added now: the request goes out from this add. Updated only on a retry: an
+      // earlier attempt added it, so that attempt's time is the send time.
+      const sentAt = counts.addedLeadsCount >= 1 ? nowAt : attemptAt;
       return finish(s, lead, {
         status: "sent",
-        requestSentAt: attemptAt,
-        pendingSince: attemptAt,
+        requestSentAt: sentAt,
+        pendingSince: sentAt,
         detail: null,
       });
+    }
     case "sent_manually":
       return finish(s, lead, {
         status: "sent_manually",
@@ -494,8 +505,13 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
   }
 }
 
-/** Every `scheduled` row back to `not_sent` (end of a day run). */
+/**
+ * Every `scheduled` row back to `not_sent` (end of a day run). Owner marks are taken over
+ * first; if Airtable cannot be read the rows stay `scheduled` (never sent: no slot points
+ * at them) and the next plan resets them after reading the marks.
+ */
 export async function resetLeftovers(s: OutreachServices): Promise<number> {
+  if ((await importOwnerMarks(s)) === null) return 0;
   return resetScheduled(
     s,
     await s.repo.listOutreachByStatus(s.mode, ["scheduled"], MAX_SCHEDULED_ROWS),
@@ -560,6 +576,8 @@ export interface ScoutSummary {
   stoppedBy: TrackingStopReason | null;
   /** Owner `sent_manually` marks taken over from Airtable. */
   imported: number;
+  /** Rows whose failed Airtable write was retried. */
+  airtableRetried: number;
   /** IsConnection checks made. */
   checked: number;
   accepted: number;
@@ -650,10 +668,15 @@ export async function alertAcceptance(s: OutreachServices, leadUuid: string): Pr
   if (!lead) return { delivered: false, reason: "lead not found" };
   const claimed = await s.repo.claimOutreachAlert(leadUuid, s.mode, new Date(s.clock.now()));
   if (!claimed) return { delivered: false, reason: "nothing to alert" };
-  return postSlack(s.slack, acceptanceMessage(lead, s.live), leadCtx(s, lead), {
+  const res = await postSlack(s.slack, acceptanceMessage(lead, s.live), leadCtx(s, lead), {
     kind: "acceptance",
     leadId: lead.leadId,
   });
+  // A failed post gives the claim back, so the scout's sweep of unalerted acceptances posts
+  // it later. Without a webhook URL the log line is the alert, so the claim stays.
+  if (!res.delivered && res.reason !== "not_configured")
+    await s.repo.upsertOutreach(leadUuid, s.mode, { alertedAt: null });
+  return res;
 }
 
 /** Accepted rows that never got their alert (a step failed between accept and alert). */
@@ -825,7 +848,7 @@ async function scanCampaignLeads(s: OutreachServices): Promise<ScoutStepResult> 
   const out = emptyStep();
   const changed: AirtableRow[] = [];
   for (let page = 0; page < CAMPAIGN_MAX_PAGES; page++) {
-    let result: { items: HeyReachCampaignLead[]; totalCount: number };
+    let result: HeyReachCampaignLeadsPage;
     try {
       result = await getCampaignLeads(
         s.heyreach,
@@ -839,7 +862,8 @@ async function scanCampaignLeads(s: OutreachServices): Promise<ScoutStepResult> 
     }
     for (const item of result.items) await applyCampaignLead(s, item, out, changed);
     const seen = (page + 1) * CAMPAIGN_PAGE_SIZE;
-    if (result.items.length < CAMPAIGN_PAGE_SIZE || seen >= result.totalCount) break;
+    // Paging uses the raw page size: a dropped malformed item must not end the scan early.
+    if (result.pageSize < CAMPAIGN_PAGE_SIZE || seen >= result.totalCount) break;
   }
   // A refused key is the stronger stop: a day cooldown must not replace it.
   if (out.accountWarning && !out.authFailed) {
@@ -915,6 +939,24 @@ async function checkConnections(
   return out;
 }
 
+/**
+ * Writes Airtable again for outreach rows whose last write failed. Run only after the
+ * owner's marks were read, so a retried `not_sent` or `scheduled` never replaces one.
+ * Returns how many rows were retried.
+ */
+async function retryFailedAirtable(s: OutreachServices): Promise<number> {
+  const rows = (
+    await s.repo.listOutreachByStatus(s.mode, LI_REQUEST_STATUSES, SCOUT_MAX_ROWS)
+  ).filter((r) => r.airtableSyncStatus === "failed");
+  const todo: AirtableRow[] = [];
+  for (const row of rows) {
+    const lead = await s.repo.getLeadById(row.leadId);
+    if (lead) todo.push({ lead, row });
+  }
+  await syncAirtable(s, todo);
+  return todo.length;
+}
+
 async function postSummary(s: OutreachServices) {
   const counts = await s.repo.outreachStatusCounts(s.mode);
   const text = summaryMessage(counts, s.live);
@@ -936,6 +978,7 @@ export async function runScout(
   const out: ScoutSummary = {
     stoppedBy: null,
     imported: 0,
+    airtableRetried: 0,
     checked: 0,
     accepted: 0,
     alreadyConnected: 0,
@@ -956,7 +999,8 @@ export async function runScout(
     return { ...out, stoppedBy: reason };
   }
 
-  out.imported = (await steps.run("import-owner-marks", () => importOwnerMarks(s))) ?? 0;
+  const imported = await steps.run("import-owner-marks", () => importOwnerMarks(s));
+  out.imported = imported ?? 0;
 
   const results: ScoutStepResult[] = [
     await steps.run("campaign-leads", () => scanCampaignLeads(s)),
@@ -986,6 +1030,8 @@ export async function runScout(
   }
   const missed = await steps.run("list-unalerted", () => unalertedAcceptances(s));
   out.alerts = await alertAll(s, steps, [...results.flatMap((r) => r.accepted), ...missed]);
+  if (imported !== null)
+    out.airtableRetried = await steps.run("airtable-retry", () => retryFailedAirtable(s));
 
   if (results.some((r) => r.authFailed)) {
     const after = await steps.run("tracking-check-after", () => trackingStop(s));
