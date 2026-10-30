@@ -217,6 +217,21 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     return { rows, total: totals[0]?.total ?? 0 };
   }
 
+  async listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
+    return this.db
+      .select()
+      .from(leads)
+      .where(
+        and(
+          eq(leads.linkedinStatus, "present_needs_existence_check"),
+          isNotNull(leads.linkedinUrl),
+          sql`btrim(${leads.linkedinUrl}) <> ''`,
+        ),
+      )
+      .orderBy(asc(leads.createdAt), asc(leads.leadId))
+      .limit(limit);
+  }
+
   async listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]> {
     return this.db
       .select()

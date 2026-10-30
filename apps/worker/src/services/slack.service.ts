@@ -16,7 +16,16 @@ export interface SlackConfig {
 }
 
 export type SlackAlertKind =
-  "acceptance" | "summary" | "tracking_stopped" | "plan" | "sent" | "failed" | "stopped" | "test";
+  | "acceptance"
+  | "summary"
+  | "tracking_stopped"
+  | "plan"
+  | "sent"
+  | "failed"
+  | "stopped"
+  | "verify"
+  | "airtable_import"
+  | "test";
 
 export interface SlackMeta {
   kind: SlackAlertKind;

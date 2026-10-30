@@ -176,6 +176,22 @@ export class MemoryRepository implements Repository {
     });
   }
 
+  listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]> {
+    const rows = [...this.leads.values()]
+      .filter(
+        (l) =>
+          l.linkedinStatus === "present_needs_existence_check" &&
+          l.linkedinUrl !== null &&
+          l.linkedinUrl.trim() !== "",
+      )
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.leadId < b.leadId ? -1 : a.leadId > b.leadId ? 1 : 0),
+      );
+    return Promise.resolve(rows.slice(0, limit).map((r) => ({ ...r })));
+  }
+
   listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]> {
     return Promise.resolve(
       [...this.leads.values()]

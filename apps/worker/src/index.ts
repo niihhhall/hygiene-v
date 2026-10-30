@@ -18,6 +18,7 @@ import {
   createHeyReachWebhookHandler,
   createLinkedinOutreachDay,
   createLinkedinOutreachScout,
+  createLinkedinVerifyDay,
 } from "./inngest/functions/linkedinOutreach";
 import { EnvError } from "./lib/errors";
 import { parseEnv, type AppEnv } from "./lib/env";
@@ -77,6 +78,10 @@ function handle(request: Request, rawEnv: Record<string, unknown>): Promise<Resp
       createLinkedinOutreachScout(inngest, env, outreachServices),
       createHeyReachWebhookHandler(inngest, env, outreachServices),
       createAlertTestJob(inngest, env),
+      createLinkedinVerifyDay(inngest, env, () => ({
+        hygiene: services(),
+        outreach: outreachServices(),
+      })),
     ];
     const strings = Object.fromEntries(
       Object.entries(rawEnv).filter((e): e is [string, string] => typeof e[1] === "string"),

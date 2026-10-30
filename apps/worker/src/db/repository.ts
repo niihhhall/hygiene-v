@@ -212,6 +212,11 @@ export interface Repository {
   updateLead(id: string, patch: LeadPatch): Promise<LeadRow>;
   listLeads(query: ListLeadsQuery): Promise<{ rows: LeadRow[]; total: number }>;
   listLeadsBySyncStatus(status: "failed" | "pending", limit: number): Promise<LeadRow[]>;
+  /**
+   * Leads whose LinkedIn link was never checked (`present_needs_existence_check`) and that
+   * have a link, oldest first (created_at, then lead_id), like the outreach queue (MARKEYE-152).
+   */
+  listLeadsForLinkedInCheck(limit: number): Promise<LeadRow[]>;
 
   // ---- email candidates ----
   /** Adds new candidates; existing (lead, email) pairs keep their verification state. */
