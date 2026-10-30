@@ -141,7 +141,7 @@ Done on 2026-10-30:
   verify the list before every batch.
 - Verified next leads (not connected, not invited): rows 10, 11, 12, 13, 15, then 16, 17,
   18, 20, 22. Owner said go; the 11 are also sent_manually in Neon; sending unpaused 2026-10-30. Owner then raised the limit to 20 (secret `LINKEDIN_DAILY_LIMIT=20`); 20 verified leads queued.
-- MARKEYE-151 merged (PR #11, `e6d37f3`) and deployed; alert test passed (Slack 7/7, Inngest job failed on purpose, Sentry and Cloudflare events sent; PR #12 makes the crash a real Worker exception). Owner connected Sentry and Cloudflare Issues to #alerts-linkedin. Built: send to every linkedin_live lead, same-day refill of skipped
+- MARKEYE-151 merged (PR #11, `e6d37f3`) and deployed; alert test passed (Slack 7/7, Inngest job failed on purpose, Sentry and Cloudflare events sent; PR #12 makes the crash a real Worker exception). Owner connected Sentry and Cloudflare Issues to #alerts-linkedin; all 4 alert paths confirmed in Slack. MARKEYE-151 Done. Built: send to every linkedin_live lead, same-day refill of skipped
   slots, Slack alert for every step plus Sentry warnings, `/api/alerts/test` false alarm,
   rows 4 and 19 fixed in Neon.
 
