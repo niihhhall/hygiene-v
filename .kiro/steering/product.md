@@ -68,7 +68,10 @@ The one exception to "never contacts anyone", decided by the owner with the ban 
   `LINKEDIN_SEND_WEEKENDS`), inside a set time window, with random gaps. **HeyReach** (14-day free
   trial, API + webhooks) does the sending. Runs with the owner's laptop off. Temporal was
   considered and dropped (owner decision 2026-10-29): Inngest is already in the stack and free.
-  Zernio and LinkedIn's official API cannot send connection requests. PhantomBuster was considered\n  for profile checks and the sent-invitation export and dropped (owner decision 2026-10-30):\n  Bright Data stays the LinkedIn checker, and the owner pastes his Sent invitations page.
+  Zernio and LinkedIn's official API cannot send connection requests.
+- **No PhantomBuster (owner decision 2026-10-30).** It was considered for profile checks and
+  the sent-invitation export and dropped. Bright Data stays the LinkedIn checker, and the
+  owner pastes his LinkedIn Sent invitations page before each new batch.
 - **Scout agent**: watches HeyReach webhooks (received by the Worker) plus a twice-daily
   Inngest check, writes
   sent / accepted / pending to Airtable, and posts each acceptance to the owner's Slack channel.
