@@ -144,10 +144,10 @@ to date after every piece of work (see `conventions.md`).
    `sent_manually` in Airtable, including 4 of the 5 first pilot picks (rows 1, 2, 3, 5).
    Verified next leads (not connected, not invited, linkedin_live): rows 10, 11, 12, 13, 15,
    then 16, 17, 18, 20, 22. Owner said go: the 11 are also sent_manually in Neon, sending unpaused. Owner then asked for 15 more: LINKEDIN_DAILY_LIMIT=20 from 2026-10-30, 20 verified leads queued for tonight.
-   In progress, MARKEYE-151 (branch `markeye-151-send-all-verified-alerts`): send to every
+   MARKEYE-151 In Review, PR #11 (all bot findings fixed, CI green, 709 tests), waiting for the owner's merge; deploy before 13:00 UTC: send to every
    linkedin_live lead (no ready_for_phase_2 filter), same-day refill of skipped slots, Slack
-   alerts for every step, Sentry warnings, `/api/alerts/test` false alarm, fix rows 4 and 19
-   in Neon.
+   alerts for every step, Sentry warnings, `/api/alerts/test` false alarm. Rows 4 and 19 fixed in
+   Neon (done).
    Remaining:
    2. MARKEYE-151 PR, bots, merge, deploy, then the alert test with the owner.
    3. Owner connects Sentry and Cloudflare Issues to Slack (about 2 minutes each).
