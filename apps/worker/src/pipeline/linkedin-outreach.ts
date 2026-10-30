@@ -30,7 +30,7 @@ import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
 import type { OutreachPatch } from "../db/repository";
 import type { LeadRow, LinkedinOutreachRow } from "../db/schema";
 import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
-import { isWeekday, windowFor, zonedParts, zonedToUtc } from "../lib/timezone";
+import { isSendDay, windowFor, zonedParts, zonedToUtc } from "../lib/timezone";
 import type { Clock } from "../lib/utils";
 import {
   OWNER_REPLACEABLE,
@@ -238,7 +238,7 @@ async function resetScheduled(
 export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayPlan> {
   const now = s.clock.now();
   const day = dayOf(s, now);
-  const inWindow = isWeekday(now, s.zone) && now < day.endMs;
+  const inWindow = isSendDay(now, s.zone, s.sendWeekends) && now < day.endMs;
   const { stop, sentToday } = await stopFor(s, day, now, inWindow);
 
   // Owner marks first: a reset writes `not_sent` to Airtable, which must never replace one.
@@ -404,7 +404,7 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
   const ctx: CallContext = { ...s.ctx, leadId: lead.id, logger: s.logger.child({ leadId }) };
   const now = s.clock.now();
   const day = dayOf(s, now);
-  const inWindow = isWeekday(now, s.zone) && now >= day.startMs && now < day.endMs;
+  const inWindow = isSendDay(now, s.zone, s.sendWeekends) && now >= day.startMs && now < day.endMs;
 
   // (1) hard stops
   const { stop } = await stopFor(s, day, now, inWindow);

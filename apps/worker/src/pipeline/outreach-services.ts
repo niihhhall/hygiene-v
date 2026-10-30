@@ -38,6 +38,8 @@ export interface OutreachServices {
   slack: SlackConfig | null;
   zone: string;
   window: SendWindow;
+  /** True when Saturday and Sunday are send days too. */
+  sendWeekends: boolean;
   dailyLimit: number;
   paused: boolean;
   trialEndsOn: string | undefined;
@@ -121,6 +123,7 @@ export function buildOutreachServices(
     slack,
     zone: env.LINKEDIN_SEND_TIMEZONE,
     window: env.LINKEDIN_SEND_WINDOW,
+    sendWeekends: env.LINKEDIN_SEND_WEEKENDS,
     dailyLimit: env.LINKEDIN_DAILY_LIMIT,
     paused: env.LINKEDIN_OUTREACH_PAUSED,
     trialEndsOn: env.HEYREACH_TRIAL_ENDS_ON,

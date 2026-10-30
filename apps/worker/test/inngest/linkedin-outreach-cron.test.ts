@@ -30,6 +30,12 @@ describe("LinkedIn outreach cron", () => {
     ).toBe("TZ=America/Chicago 30 10 * * 1-5");
   });
 
+  it("runs every day when weekends are on", () => {
+    expect(outreachCron(parseEnv({ LINKEDIN_SEND_WEEKENDS: "true" }))).toBe(
+      "TZ=America/New_York 0 9 * * *",
+    );
+  });
+
   it("builds the Inngest functions without touching services", () => {
     const env = parseEnv({});
     let built = 0;

@@ -120,3 +120,8 @@ export function isWeekday(ms: number, tz: string): boolean {
   const { weekday } = zonedParts(ms, tz);
   return weekday >= 1 && weekday <= 5;
 }
+
+/** True when requests may go out on the local day of `ms`: every day, or Monday to Friday. */
+export function isSendDay(ms: number, tz: string, weekends: boolean): boolean {
+  return weekends || isWeekday(ms, tz);
+}
