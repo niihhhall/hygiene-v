@@ -56,13 +56,19 @@ LinkedIn profile. This is the first time the system reaches out to a person.
   marks acceptances, expires requests after 21 days, posts each acceptance to Slack once and
   a daily summary at 16:00. An acceptance is one atomic conditional update, and the alert
   claims `alerted_at` in a second one before posting, so only one caller posts the Slack
-  alert. An accepted row whose alert never went out (a step failed in between) is alerted by
-  a retried webhook or the next scout run. A `sent_manually` row expires 21 days after it
-  became `sent_manually` (`pending_since`), not after the row was created.
-- **Planning and owner marks.** Before writing `scheduled`, the planner takes over the
-  owner's `sent_manually` marks from Airtable, so a mark is never overwritten. If they cannot
-  be read, nothing is planned that day (`airtable_unavailable`). Rows already scheduled for
-  today (from a planning attempt that failed before returning) are planned again first.
+  alert. An accepted row whose alert never went out (a step failed in between, or the Slack
+  post failed and gave the claim back) is alerted by a retried webhook or the next scout run.
+  A `sent_manually` row expires 21 days after it became `sent_manually` (`pending_since`), not
+  after the row was created. An unreadable IsConnection answer is treated as "HeyReach
+  unavailable", never as "not connected". Each scout run also writes Airtable again for
+  outreach rows whose last write failed (after reading the owner's marks).
+- **Planning and owner marks.** Before writing `scheduled` or resetting leftover rows to
+  `not_sent`, the planner takes over the owner's `sent_manually` marks from Airtable, so a
+  mark is never overwritten. If they cannot be read (or the list is incomplete), nothing is
+  reset or planned that day (`airtable_unavailable`). Rows already scheduled for today (from
+  a planning attempt that failed before returning) are planned again first. The send time of
+  a retried add is the current time when HeyReach newly adds the lead, and the first
+  attempt's time only when it reports the lead as already added by that attempt.
 - **Webhook.** `POST /webhooks/heyreach?token=<HEYREACH_WEBHOOK_SECRET>`, outside the bearer
   middleware, fails closed, token compared in constant time, body parsed leniently.
 - **Slack** is an optional incoming webhook. Dry run and tests never post; messages outside
