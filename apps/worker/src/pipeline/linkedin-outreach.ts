@@ -681,9 +681,9 @@ export async function alertAcceptance(s: OutreachServices, leadUuid: string): Pr
 
 /** Accepted rows that never got their alert (a step failed between accept and alert). */
 async function unalertedAcceptances(s: OutreachServices): Promise<string[]> {
-  return (await s.repo.listOutreachByStatus(s.mode, ["accepted"], SCOUT_MAX_ROWS))
-    .filter((r) => r.alertedAt === null)
-    .map((r) => r.leadId);
+  return (
+    await s.repo.listOutreachByStatus(s.mode, ["accepted"], SCOUT_MAX_ROWS, { unalerted: true })
+  ).map((r) => r.leadId);
 }
 
 async function alertAll(
@@ -945,9 +945,10 @@ async function checkConnections(
  * Returns how many rows were retried.
  */
 async function retryFailedAirtable(s: OutreachServices): Promise<number> {
-  const rows = (
-    await s.repo.listOutreachByStatus(s.mode, LI_REQUEST_STATUSES, SCOUT_MAX_ROWS)
-  ).filter((r) => r.airtableSyncStatus === "failed");
+  // Filtered in the query, so failed rows past the oldest SCOUT_MAX_ROWS are still found.
+  const rows = await s.repo.listOutreachByStatus(s.mode, LI_REQUEST_STATUSES, SCOUT_MAX_ROWS, {
+    airtableSyncStatus: "failed",
+  });
   const todo: AirtableRow[] = [];
   for (const row of rows) {
     const lead = await s.repo.getLeadById(row.leadId);

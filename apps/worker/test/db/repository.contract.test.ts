@@ -630,6 +630,18 @@ describe.each(implementations)("%s", (_name, impl) => {
       expect(await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 1)).toHaveLength(1);
       expect(await repo.listOutreachByStatus("live", [], 10)).toEqual([]);
 
+      // Filters apply before the limit: the newest matching row is found with limit 1.
+      await repo.upsertOutreach(b.id, "live", { airtableSyncStatus: "failed" });
+      const failed = await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 1, {
+        airtableSyncStatus: "failed",
+      });
+      expect(failed.map((o) => o.leadId)).toEqual([b.id]);
+      await repo.upsertOutreach(a.id, "live", { alertedAt: new Date("2026-11-02T16:00:00Z") });
+      const unalerted = await repo.listOutreachByStatus("live", ["sent", "sent_manually"], 1, {
+        unalerted: true,
+      });
+      expect(unalerted.map((o) => o.leadId)).toEqual([b.id]);
+
       const since = new Date("2026-11-02T00:00:00Z");
       expect(await repo.countOutreachSentSince("live", since)).toBe(1);
       expect(await repo.countOutreachSentSince("live", new Date("2026-10-01T00:00:00Z"))).toBe(2);

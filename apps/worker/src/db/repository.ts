@@ -134,6 +134,14 @@ export type OutreachPatch = Partial<
   >
 > & { status?: LiRequestStatus };
 
+/** Extra conditions for `listOutreachByStatus`. */
+export interface OutreachListFilter {
+  /** Only rows with this Airtable sync status (for example `failed`). */
+  airtableSyncStatus?: string;
+  /** Only rows that have not had their Slack alert. */
+  unalerted?: boolean;
+}
+
 export interface Repository {
   // ---- linkedin outreach (ADR 0004) ----
   /**
@@ -169,11 +177,15 @@ export interface Repository {
     mode: OutreachMode,
     at: Date,
   ): Promise<LinkedinOutreachRow | null>;
-  /** Rows in any of `statuses`, oldest first (created_at, then id). */
+  /**
+   * Rows in any of `statuses`, oldest first (created_at, then id). `filter` is applied
+   * before `limit`, so a narrow query is never cut short by rows it would drop.
+   */
   listOutreachByStatus(
     mode: OutreachMode,
     statuses: readonly LiRequestStatus[],
     limit: number,
+    filter?: OutreachListFilter,
   ): Promise<LinkedinOutreachRow[]>;
   /** Rows whose request_sent_at is at or after `since`. */
   countOutreachSentSince(mode: OutreachMode, since: Date): Promise<number>;

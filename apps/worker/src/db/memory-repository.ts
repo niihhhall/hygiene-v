@@ -17,6 +17,7 @@ import {
   type LeadPatch,
   type NewAgentRun,
   type NewProviderResponse,
+  type OutreachListFilter,
   type OutreachPatch,
   type PatternStat,
   type ProviderHealthUpdate,
@@ -559,10 +560,18 @@ export class MemoryRepository implements Repository {
     mode: OutreachMode,
     statuses: readonly LiRequestStatus[],
     limit: number,
+    filter: OutreachListFilter = {},
   ): Promise<LinkedinOutreachRow[]> {
     return Promise.resolve(
       [...this.outreach.values()]
-        .filter((o) => o.mode === mode && statuses.includes(o.status as LiRequestStatus))
+        .filter(
+          (o) =>
+            o.mode === mode &&
+            statuses.includes(o.status as LiRequestStatus) &&
+            (filter.airtableSyncStatus === undefined ||
+              o.airtableSyncStatus === filter.airtableSyncStatus) &&
+            (!filter.unalerted || o.alertedAt === null),
+        )
         .sort(
           (a, b) =>
             a.createdAt.getTime() - b.createdAt.getTime() ||

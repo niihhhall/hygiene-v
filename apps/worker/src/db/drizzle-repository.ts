@@ -33,6 +33,7 @@ import {
   type LeadPatch,
   type NewAgentRun,
   type NewProviderResponse,
+  type OutreachListFilter,
   type OutreachPatch,
   type PatternStat,
   type ProviderHealthUpdate,
@@ -563,12 +564,22 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
     mode: OutreachMode,
     statuses: readonly LiRequestStatus[],
     limit: number,
+    filter: OutreachListFilter = {},
   ) {
     if (!statuses.length) return [];
     return this.db
       .select()
       .from(linkedinOutreach)
-      .where(and(eq(linkedinOutreach.mode, mode), inArray(linkedinOutreach.status, [...statuses])))
+      .where(
+        and(
+          eq(linkedinOutreach.mode, mode),
+          inArray(linkedinOutreach.status, [...statuses]),
+          filter.airtableSyncStatus === undefined
+            ? undefined
+            : eq(linkedinOutreach.airtableSyncStatus, filter.airtableSyncStatus),
+          filter.unalerted ? isNull(linkedinOutreach.alertedAt) : undefined,
+        ),
+      )
       .orderBy(asc(linkedinOutreach.createdAt), asc(linkedinOutreach.id))
       .limit(limit);
   }
