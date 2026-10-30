@@ -93,6 +93,13 @@ describe("API", () => {
         headers: auth,
       });
       expect(crash.status).toBe(500);
+      expect(crash.headers.get("x-alert-test-crash")).toBe("1");
+    });
+
+    it("never marks an ordinary 500 as the alert test crash", async () => {
+      const res = await app.request("/api/debug/sentry", { method: "POST", headers: auth });
+      expect(res.status).toBe(500);
+      expect(res.headers.get("x-alert-test-crash")).toBeNull();
     });
 
     it("fails closed when API_TOKEN is not configured", async () => {
