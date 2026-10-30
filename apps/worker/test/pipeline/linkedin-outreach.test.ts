@@ -6,6 +6,8 @@ import { noopLogger } from "../../src/lib/logger";
 import { zonedParts } from "../../src/lib/timezone";
 import {
   inlineOutreachSteps,
+  MAX_PLAN_ROUNDS,
+  postAlertTest,
   planOutreachDay,
   resetLeftovers,
   runOutreachDay,
@@ -15,6 +17,7 @@ import { buildOutreachServices } from "../../src/pipeline/outreach-services";
 import { dryRunFixtures } from "../../src/services/fixtures";
 import { profileHash } from "../../src/services/heyreach.service";
 import type { FixtureResponder, FixtureResponse } from "../../src/services/provider-client";
+import { planMessage } from "../../src/agents/linkedin-outreach.agent";
 import { FakeClock } from "../helpers/fake-clock";
 import { normalizedLead } from "../helpers/fixtures";
 
@@ -134,6 +137,10 @@ async function statusOf(repo: MemoryRepository, leadId: string) {
   return lead ? repo.getOutreach(lead.id, "dry_run") : null;
 }
 
+/** Slack posts the fixture answered, as stored payloads. */
+const slackPosts = (fixtures: CountingFixtures) =>
+  fixtures.of("/incoming-webhook").map((c) => c.payload as { kind: string; leadId: string | null });
+
 const airtableWrites = (fixtures: CountingFixtures) =>
   fixtures
     .of("/v0/{base}/{table}/outreach")
@@ -156,6 +163,92 @@ describe("runOutreachDay pacing", () => {
     for (const g of gaps) expect(g).toBeGreaterThanOrEqual(3 * MIN);
     expect(new Set(gaps).size).toBeGreaterThan(1);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refills a slot whose lead is already connected, so the day still reaches its limit", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 4, env: { LINKEDIN_DAILY_LIMIT: "2" } });
+    const t01 = await profileHash("https://www.linkedin.com/in/fixture-lead-1");
+    fixtures.override("heyreach", "/MyNetwork/IsConnection", (p) =>
+      ok({ isConnection: JSON.stringify(p).includes(t01) }),
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary).toMatchObject({ planned: 3, sent: 2, alreadyConnected: 1, stoppedBy: null });
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01", "T-02", "T-03"]);
+    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
+  });
+
+  it("never refills with a lead already tried today, and keeps the 3 minute gap", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 3, env: { LINKEDIN_DAILY_LIMIT: "1" } });
+    // T-01's Airtable record cannot be read: it goes back to not_sent and stays eligible.
+    fixtures.override("airtable", "/v0/{base}/{table}/lookup", (p) =>
+      JSON.stringify(p).includes("T-01") ? { status: 503, body: {} } : undefined,
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01", "T-02"]);
+    expect(summary.sent).toBe(1);
+    const lookups = fixtures.of("/v0/{base}/{table}/lookup").map((c) => c.at);
+    expect(lookups).toHaveLength(2);
+    expect((lookups[1] ?? 0) - (lookups[0] ?? 0)).toBeGreaterThanOrEqual(3 * MIN);
+  });
+
+  it("says why nothing is planned when the day is already over", async () => {
+    // 13:30 New York: after the window.
+    const { s, steps, fixtures } = await setup({ leads: 1, start: Date.UTC(2026, 9, 29, 17, 30) });
+    await runOutreachDay(s, steps);
+    const plan = fixtures.of("/incoming-webhook")[0]?.payload as { kind: string } | undefined;
+    expect(plan?.kind).toBe("plan");
+    expect(planMessage("2026-10-29", 0, null, "outside_window", true)).toContain(
+      "outside today's send window",
+    );
+  });
+
+  it("stops refilling after MAX_PLAN_ROUNDS plans", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 10, env: { LINKEDIN_DAILY_LIMIT: "1" } });
+    fixtures.override("heyreach", "/MyNetwork/IsConnection", () => ok({ isConnection: true }));
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.planned).toBe(MAX_PLAN_ROUNDS);
+    expect(summary.sent).toBe(0);
+    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(0);
+  });
+
+  it("posts a plan line and one line per request sent", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 2 });
+    await runOutreachDay(s, steps);
+    expect(slackPosts(fixtures).map((p) => [p.kind, p.leadId])).toEqual([
+      ["plan", null],
+      ["sent", "T-01"],
+      ["sent", "T-02"],
+    ]);
+  });
+
+  it("posts a stop line when HeyReach reports an account warning", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 2 });
+    fixtures.override("heyreach", "/li_account/GetAll", () =>
+      ok({
+        items: [{ id: 1001, isActive: true, authIsValid: true, connectionRequestCooldown: true }],
+      }),
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.stoppedBy).toBe("account_warning");
+    expect(slackPosts(fixtures).map((p) => p.kind)).toEqual(["plan", "stopped"]);
+  });
+
+  it("alert test posts one [TEST] sample of every alert, with synthetic text only", async () => {
+    const { s, fixtures } = await setup({ leads: 0 });
+    const res = await postAlertTest(s.slack, s.ctx);
+    expect(res).toEqual({ posted: 7, delivered: 7 });
+    const texts = fixtures.of("/incoming-webhook").map((c) => (c.payload as { kind: string }).kind);
+    expect(texts).toEqual(Array.from({ length: 7 }, () => "test"));
+  });
+
+  it("posts a failure line with the reason when HeyReach adds nobody", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 1 });
+    fixtures.override("heyreach", "/campaign/AddLeadsToCampaignV2", () =>
+      ok({ addedLeadsCount: 0, updatedLeadsCount: 0, failedLeadsCount: 1 }),
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.failed).toBe(1);
+    expect(slackPosts(fixtures).map((p) => [p.kind, p.leadId])).toContainEqual(["failed", "T-01"]);
   });
 
   it("sends on Saturday when LINKEDIN_SEND_WEEKENDS is on", async () => {
@@ -210,7 +303,7 @@ describe("runOutreachDay pacing", () => {
     expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
   });
 
-  it("never plans excluded, non-ready or non-live leads, or leads without a URL", async () => {
+  it("plans every live lead whatever next_action says, never non-live or URL-less ones", async () => {
     const { s, repo, steps, fixtures } = await setup({ leads: 1 });
     await addLead(repo, 2, { nextAction: "exclude" });
     await addLead(repo, 3, { nextAction: "manual_review" });
@@ -218,10 +311,10 @@ describe("runOutreachDay pacing", () => {
     await addLead(repo, 5, { linkedinUrl: null });
     await addLead(repo, 6, { inAirtable: false });
     const summary = await runOutreachDay(s, steps);
-    expect(summary.planned).toBe(1);
-    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01"]);
-    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(1);
-    expect(await statusOf(repo, "T-02")).toBeNull();
+    expect(summary.planned).toBe(3);
+    expect(summary.results.map((r) => r.leadId)).toEqual(["T-01", "T-02", "T-03"]);
+    expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(3);
+    expect(await statusOf(repo, "T-04")).toBeNull();
     // A lead not yet in Airtable gets no outreach row, no Airtable write and no hold.
     expect(await statusOf(repo, "T-06")).toBeNull();
     expect(airtableWrites(fixtures).map((w) => w.leadId)).not.toContain("T-06");
@@ -622,11 +715,11 @@ describe("hard stops send nothing", () => {
     expect(fixtures.of("/campaign/AddLeadsToCampaignV2")).toHaveLength(2);
   });
 
-  it("skips a slot whose lead is no longer ready", async () => {
+  it("skips a slot whose lead's LinkedIn is no longer live", async () => {
     const { s, repo, fixtures, clock } = await setup({ leads: 1 });
     await planOutreachDay(s);
     const lead = await repo.getLeadByLeadId("T-01");
-    if (lead) await repo.updateLead(lead.id, { nextAction: "exclude" });
+    if (lead) await repo.updateLead(lead.id, { linkedinStatus: "linkedin_unknown" });
     clock.advance(30 * MIN);
     expect(await sendOneConnection(s, "T-01")).toMatchObject({
       status: "not_sent",

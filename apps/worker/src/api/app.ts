@@ -17,7 +17,7 @@ import { ZodError } from "zod";
 import { NotFoundError, type Repository } from "../db/repository";
 import type { AgentRunRow, EmailCandidateRow, LeadRow, LinkedInResultRow } from "../db/schema";
 import { configurationStatus, type AppEnv } from "../lib/env";
-import { reportError } from "../lib/sentry";
+import { reportError, reportWarning } from "../lib/sentry";
 import type { Logger } from "../lib/logger";
 import { sha256Hex } from "../lib/utils";
 import { mergeNotes } from "../pipeline/lead-hygiene";
@@ -42,6 +42,8 @@ export interface ApiDeps {
   repo: () => Repository | null;
   sendEvents: (events: OutboundEvent[]) => Promise<string[]>;
   pingDatabase: () => Promise<{ ok: boolean; latencyMs: number }>;
+  /** Posts one `[TEST]` sample of every Slack alert; returns how many were delivered. */
+  alertTest?: () => Promise<{ posted: number; delivered: number }>;
   now?: () => Date;
 }
 
@@ -322,6 +324,28 @@ export function createApp(deps: ApiDeps) {
   /** Sends a test error to Sentry (MARKEYE-94). Bearer token required; contains no data. */
   app.post("/api/debug/sentry", () => {
     throw new Error("Sentry test error from hygiene-v (safe to ignore)");
+  });
+
+  /**
+   * False alarm (MARKEYE-151): one `[TEST]` sample of every Slack alert, a Sentry warning, and
+   * an Inngest job that fails on purpose (its failure handler reports to Sentry). With
+   * `?crash=true` the request then throws, so Cloudflare Issues records an exception too.
+   * Bearer token required. Uses synthetic text only; sends no LinkedIn request.
+   */
+  app.post("/api/alerts/test", async (c) => {
+    const slack = deps.alertTest ? await deps.alertTest() : { posted: 0, delivered: 0 };
+    reportWarning("[TEST] hygiene-v alert check (safe to ignore)", { alert_test: true });
+    await deps.sendEvents([
+      {
+        name: EVENTS.alertTestRequested,
+        // Unique per request: Inngest drops a repeated event id for 24 hours.
+        id: `alert-test:${String(now().getTime())}:${crypto.randomUUID()}`,
+        data: {},
+      },
+    ]);
+    if (c.req.query("crash") === "true")
+      throw new Error("[TEST] Cloudflare Issues alert check from hygiene-v (safe to ignore)");
+    return c.json({ slack, sentry: "sent", inngest: "queued" });
   });
 
   app.post("/api/leads/import-csv", async (c) => {

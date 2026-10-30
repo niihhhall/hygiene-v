@@ -14,6 +14,8 @@ export const EVENTS = {
   hygieneRequested: "leads/hygiene.requested",
   manualEmailSubmitted: "leads/manual-email.submitted",
   heyreachWebhook: "linkedin/heyreach.webhook.received",
+  /** False alarm: a job that fails on purpose to prove failure alerts work. */
+  alertTestRequested: "ops/alert-test.requested",
 } as const;
 
 export const CsvImportEventSchema = z.object({

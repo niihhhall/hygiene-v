@@ -7,7 +7,7 @@
  * mode. `reportError` is a no-op when Sentry is not initialised, so callers never need to
  * check.
  */
-import { captureException, type CloudflareOptions } from "@sentry/cloudflare";
+import { captureException, captureMessage, type CloudflareOptions } from "@sentry/cloudflare";
 import { parseEnv } from "./env";
 import { scrubForTelemetry } from "./logger";
 import type { AppEnv } from "./env";
@@ -87,12 +87,23 @@ export function sentryOptionsFromRawEnv(raw: Record<string, unknown>): Cloudflar
   }
 }
 
-/** Reports a handled error with searchable tags. Values are scrubbed like everything else. */
-export function reportError(error: unknown, tags: SentryTags = {}): void {
-  const clean = Object.fromEntries(
+/**
+ * Reports a planned stop or a failed step that is not a crash (a LinkedIn limit, HeyReach
+ * down, a refused request) as a Sentry warning. Only ids and reasons go in, never lead data.
+ */
+export function reportWarning(message: string, tags: SentryTags = {}): void {
+  captureMessage(message, { level: "warning", tags: cleanTags(tags) });
+}
+
+function cleanTags(tags: SentryTags): Record<string, string | number | boolean> {
+  return Object.fromEntries(
     Object.entries(tags).filter(
       (e): e is [string, string | number | boolean] => e[1] !== null && e[1] !== undefined,
     ),
   );
-  captureException(error, { tags: clean });
+}
+
+/** Reports a handled error with searchable tags. Values are scrubbed like everything else. */
+export function reportError(error: unknown, tags: SentryTags = {}): void {
+  captureException(error, { tags: cleanTags(tags) });
 }

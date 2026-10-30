@@ -51,6 +51,7 @@ describe("API", () => {
       ["POST", "/api/leads/import-csv"],
       ["GET", "/api/imports/x"],
       ["POST", "/api/debug/sentry"],
+      ["POST", "/api/alerts/test"],
     ])("rejects %s %s without a valid token", async (method, path) => {
       for (const headers of [{}, { authorization: "Bearer wrong" }, { authorization: TOKEN }]) {
         const res = await app.request(path, { method, headers });
@@ -63,6 +64,35 @@ describe("API", () => {
       const res = await app.request("/api/debug/sentry", { method: "POST", headers: auth });
       expect(res.status).toBe(500);
       expect(await res.json()).toEqual({ error: { code: "INTERNAL", message: "internal error" } });
+    });
+
+    it("the alert test posts the Slack samples and queues a failing Inngest job", async () => {
+      const alertTest = vi.fn(() => Promise.resolve({ posted: 7, delivered: 7 }));
+      const tested = createApp({
+        env: parseEnv({ API_TOKEN: TOKEN, DATABASE_URL: "postgres://test" }),
+        logger: noopLogger,
+        repo: () => repo,
+        sendEvents: (events) => {
+          sent.push(...events);
+          return Promise.resolve(events.map((e) => e.id));
+        },
+        pingDatabase: () => Promise.resolve({ ok: true, latencyMs: 1 }),
+        alertTest,
+      });
+      const res = await tested.request("/api/alerts/test", { method: "POST", headers: auth });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        slack: { posted: 7, delivered: 7 },
+        sentry: "sent",
+        inngest: "queued",
+      });
+      expect(alertTest).toHaveBeenCalledOnce();
+      expect(sent.map((e) => e.name)).toEqual(["ops/alert-test.requested"]);
+      const crash = await tested.request("/api/alerts/test?crash=true", {
+        method: "POST",
+        headers: auth,
+      });
+      expect(crash.status).toBe(500);
     });
 
     it("fails closed when API_TOKEN is not configured", async () => {

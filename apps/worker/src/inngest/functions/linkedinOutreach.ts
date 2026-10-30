@@ -130,3 +130,22 @@ export function createHeyReachWebhookHandler(
       ),
   );
 }
+
+/**
+ * False alarm job (MARKEYE-151): fails on purpose with no retries, so the run shows as
+ * failed in the Inngest dashboard and the failure handler reports it to Sentry.
+ */
+export function createAlertTestJob(inngest: Inngest, env: AppEnv) {
+  return inngest.createFunction(
+    {
+      id: "alert-test",
+      name: "Alert test (fails on purpose)",
+      retries: 0,
+      triggers: [{ event: EVENTS.alertTestRequested }],
+      onFailure: reportFunctionFailure("alert-test", env.RUN_MODE),
+    },
+    () => {
+      throw new Error("[TEST] Inngest failure alert check from hygiene-v (safe to ignore)");
+    },
+  );
+}

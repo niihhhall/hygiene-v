@@ -14,12 +14,18 @@ import {
   acceptanceMessage,
   accountWarning,
   dayStopReason,
+  DEFAULT_MIN_GAP_MS,
+  failedMessage,
   isEligibleForOutreach,
   isPendingExpired,
+  isRoutineStop,
   mapAddLeadsResult,
   mapCampaignLead,
   ownerSwitchDecision,
+  planMessage,
   planSendTimes,
+  sentMessage,
+  stopMessage,
   summaryMessage,
   trackingStoppedMessage,
   type OutreachStopReason,
@@ -30,6 +36,7 @@ import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
 import type { OutreachPatch } from "../db/repository";
 import type { LeadRow, LinkedinOutreachRow } from "../db/schema";
 import { HttpError, ResponseShapeError, TimeoutError } from "../lib/errors";
+import { reportWarning } from "../lib/sentry";
 import { isSendDay, windowFor, zonedParts, zonedToUtc } from "../lib/timezone";
 import type { Clock } from "../lib/utils";
 import {
@@ -55,7 +62,7 @@ import {
   type HeyReachLead,
 } from "../services/heyreach.service";
 import { storedProviderName, type CallContext } from "../services/provider-client";
-import { postSlack, type SlackResult } from "../services/slack.service";
+import { postSlack, type SlackConfig, type SlackResult } from "../services/slack.service";
 import type { OutreachServices } from "./outreach-services";
 
 /** Durable step tools: Inngest `step.run` and `step.sleepUntil`, or inline equivalents. */
@@ -235,8 +242,19 @@ async function resetScheduled(
  * so they are planned again first instead of being dropped. Leftover `scheduled` rows from
  * an earlier day go back to `not_sent`.
  */
-export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayPlan> {
+export interface PlanOptions {
+  /** External lead ids already tried in this day run: a refill never picks them again. */
+  exclude?: readonly string[];
+  /** No slot before this instant (a refill keeps the minimum gap after the last send). */
+  notBeforeMs?: number;
+}
+
+export async function planOutreachDay(
+  s: OutreachServices,
+  opts: PlanOptions = {},
+): Promise<OutreachDayPlan> {
   const now = s.clock.now();
+  const skip = new Set(opts.exclude ?? []);
   const day = dayOf(s, now);
   const inWindow = isSendDay(now, s.zone, s.sendWeekends) && now < day.endMs;
   const { stop, sentToday } = await stopFor(s, day, now, inWindow);
@@ -266,12 +284,15 @@ export async function planOutreachDay(s: OutreachServices): Promise<OutreachDayP
     const lead = await s.repo.getLeadById(r.leadId);
     if (lead) leads.push(lead);
   }
-  if (leads.length < room)
-    leads.push(...(await s.repo.listOutreachEligibleLeads(s.mode, room - leads.length)));
+  if (leads.length < room) {
+    const want = room - leads.length;
+    const more = await s.repo.listOutreachEligibleLeads(s.mode, want + skip.size);
+    leads.push(...more.filter((l) => !skip.has(l.leadId)).slice(0, want));
+  }
   const times = planSendTimes({
     startMs: day.startMs,
     endMs: day.endMs,
-    nowMs: now,
+    nowMs: Math.max(now, opts.notBeforeMs ?? 0),
     count: leads.length,
     random: s.random,
   });
@@ -544,26 +565,125 @@ export async function resetLeftovers(s: OutreachServices): Promise<number> {
   );
 }
 
-/** One weekday run: plan, then sleep until each slot and send, stopping on a stop result. */
+/** Planning rounds per day: the first plan plus refills for skipped slots. */
+export const MAX_PLAN_ROUNDS = 4;
+
+/** Local HH:MM of an ISO time in the send zone, for Slack. */
+function localTime(s: OutreachServices, iso: string): string {
+  const m = zonedParts(Date.parse(iso), s.zone).minutes;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)} ${s.zone}`;
+}
+
+/** Posts one alert line; never throws (postSlack swallows delivery errors). */
+async function notify(
+  s: OutreachServices,
+  kind: "plan" | "sent" | "failed" | "stopped",
+  text: string,
+  leadId: string | null,
+): Promise<boolean> {
+  return (await postSlack(s.slack, text, s.ctx, { kind, leadId })).delivered;
+}
+
+/** Slack and Sentry for one send result: sent, failed, or a non-routine stop. */
+async function alertSendResult(s: OutreachServices, r: SendResult): Promise<boolean> {
+  if (r.stop && !isRoutineStop(r.stop)) {
+    reportWarning(`LinkedIn sending stopped: ${r.stop}`, {
+      outreach_stop: r.stop,
+      run_mode: s.mode,
+      lead_id: r.leadId,
+    });
+    return notify(s, "stopped", stopMessage(r.stop, r.detail ?? null, s.live), r.leadId);
+  }
+  if (r.status !== "sent" && r.status !== "failed") return false;
+  // The name is only for the alert: a database error must never stop the day here.
+  const lead = await s.repo.getLeadByLeadId(r.leadId).catch(() => null);
+  const view = { fullName: lead?.fullName ?? null, companyName: lead?.companyName ?? null };
+  if (r.status === "sent") return notify(s, "sent", sentMessage(view, s.live), r.leadId);
+  // No provider detail in Sentry: HeyReach messages can name the profile.
+  reportWarning("LinkedIn request failed", { run_mode: s.mode, lead_id: r.leadId });
+  return notify(s, "failed", failedMessage(view, r.detail ?? null, s.live), r.leadId);
+}
+
+/**
+ * One send day: plan, then sleep until each slot and send, stopping on a stop result. A slot
+ * that did not end in a request (already invited, already connected, held, failed, put back)
+ * leaves room under the daily limit, so the day plans again for the rest of the window, up to
+ * MAX_PLAN_ROUNDS plans. Each plan, send and stop posts one Slack line.
+ */
 export async function runOutreachDay(
   s: OutreachServices,
   steps: OutreachSteps,
 ): Promise<OutreachDaySummary> {
-  const plan = await steps.run("plan-day", () => planOutreachDay(s));
+  const first = await steps.run("plan-day", () => planOutreachDay(s));
+  await steps.run("notify-plan", () =>
+    notify(
+      s,
+      "plan",
+      planMessage(
+        first.date,
+        first.slots.length,
+        first.slots[0] ? localTime(s, first.slots[0].at) : null,
+        first.stop ?? null,
+        s.live,
+      ),
+      null,
+    ),
+  );
   const results: SendResult[] = [];
-  let stoppedBy: OutreachStopReason | null = plan.stop ?? null;
-  for (const slot of plan.slots) {
-    if (stoppedBy) break;
-    await steps.sleepUntil(`wait-${slot.leadId}`, slot.at);
-    const r = await steps.run(`send-${slot.leadId}`, () => sendOneConnection(s, slot.leadId));
-    results.push(r);
-    if (r.stop) stoppedBy = r.stop;
+  let stoppedBy: OutreachStopReason | null = first.stop ?? null;
+  let planned = 0;
+  let plan = first;
+  for (let round = 1; ; round++) {
+    planned += plan.slots.length;
+    const tag = round === 1 ? "" : `-r${String(round)}`;
+    let shortfall = false;
+    for (const slot of plan.slots) {
+      if (stoppedBy) break;
+      await steps.sleepUntil(`wait-${slot.leadId}${tag}`, slot.at);
+      const r = await steps.run(`send-${slot.leadId}${tag}`, () =>
+        sendOneConnection(s, slot.leadId),
+      );
+      results.push(r);
+      await steps.run(`notify-${slot.leadId}${tag}`, () => alertSendResult(s, r));
+      if (r.stop) stoppedBy = r.stop;
+      else if (r.status !== "sent") shortfall = true;
+    }
+    if (stoppedBy || !shortfall || round >= MAX_PLAN_ROUNDS) break;
+    const tried = results.map((r) => r.leadId);
+    const nextRound = String(round + 1);
+    // The gap counts from now, which is after the last real attempt even when a sleep
+    // resumed late; computed inside the step so a replay makes the same plan.
+    const next = await steps.run(`plan-day-r${nextRound}`, () =>
+      planOutreachDay(s, { exclude: tried, notBeforeMs: s.clock.now() + DEFAULT_MIN_GAP_MS }),
+    );
+    if (next.stop) {
+      const stop = next.stop;
+      stoppedBy = stop;
+      if (!isRoutineStop(stop)) {
+        reportWarning(`LinkedIn sending stopped: ${stop}`, {
+          outreach_stop: stop,
+          run_mode: s.mode,
+        });
+        await steps.run(`notify-stop-r${nextRound}`, () =>
+          notify(s, "stopped", stopMessage(stop, null, s.live), null),
+        );
+      }
+      break;
+    }
+    if (!next.slots.length) break;
+    plan = next;
   }
+  if (first.stop && !isRoutineStop(first.stop))
+    reportWarning(`LinkedIn sending stopped: ${first.stop}`, {
+      outreach_stop: first.stop,
+      run_mode: s.mode,
+    });
   const reset = await steps.run("reset-leftovers", () => resetLeftovers(s));
   const count = (status: LiRequestStatus) => results.filter((r) => r.status === status).length;
   return {
-    date: plan.date,
-    planned: plan.slots.length,
+    date: first.date,
+    planned,
     sent: count("sent"),
     alreadyConnected: count("already_connected"),
     sentManually: count("sent_manually"),
@@ -1143,4 +1263,33 @@ export async function handleHeyReachEvent(
   if (!mayAlert || uuid === null) return { ...applied, alerted: false };
   const alert = await steps.run(`alert-${uuid}`, () => alertAcceptance(s, uuid));
   return { ...applied, alerted: alert.delivered };
+}
+
+// ============================================================================ alert test (MARKEYE-151)
+
+/** Synthetic lead for the `[TEST]` samples: never a real person. */
+const TEST_LEAD = { fullName: "Test Lead", companyName: "Example Firm" };
+
+/**
+ * Posts one `[TEST]` sample of every outreach Slack alert to the real channel. Uses the
+ * configured webhook even in dry run, because the owner asked for it; text is synthetic.
+ */
+export async function postAlertTest(
+  slack: SlackConfig | null,
+  ctx: CallContext,
+): Promise<{ posted: number; delivered: number }> {
+  const t = (text: string) => `[TEST] ${text}`;
+  const samples: [Parameters<typeof postSlack>[3]["kind"], string][] = [
+    ["test", t(planMessage("2026-01-01", 20, "09:12 America/New_York", null, true))],
+    ["test", t(sentMessage(TEST_LEAD, true))],
+    ["test", t(failedMessage(TEST_LEAD, "HeyReach added 0 leads (failed 1)", true))],
+    ["test", t(stopMessage("account_warning", "sender account warning", true))],
+    ["test", t(stopMessage("heyreach_unavailable", "HeyReach HTTP 503", true))],
+    ["test", t(acceptanceMessage({ ...TEST_LEAD, linkedinUrl: null }, true))],
+    ["test", t(summaryMessage({ sent: 18, accepted: 3, failed: 1, sent_manually: 1 }, true))],
+  ];
+  let delivered = 0;
+  for (const [kind, text] of samples)
+    if ((await postSlack(slack, text, ctx, { kind, leadId: null })).delivered) delivered++;
+  return { posted: samples.length, delivered };
 }

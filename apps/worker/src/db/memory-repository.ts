@@ -457,8 +457,7 @@ export class MemoryRepository implements Repository {
   listOutreachEligibleLeads(mode: OutreachMode, limit: number): Promise<LeadRow[]> {
     const rows = [...this.leads.values()]
       .filter((l) => {
-        if (l.nextAction !== "ready_for_phase_2" || l.linkedinStatus !== "linkedin_live")
-          return false;
+        if (l.linkedinStatus !== "linkedin_live") return false;
         if (l.linkedinUrl === null || l.linkedinUrl.trim() === "") return false;
         // Only leads already in Airtable: the owner's switch is read there before a send.
         if (l.airtableSyncStatus !== "synced" || l.airtableRecordId === null) return false;
