@@ -131,6 +131,11 @@ curl.exe -X POST http://localhost:8787/api/leads/<lead_id>/manual-email `
 
 ## 7. Deploy
 
+Apply every migration to the production database first (`pnpm db:migrate` with that
+`DATABASE_URL`). The LinkedIn outreach functions read the `linkedin_outreach` table, and
+the scout cron runs as soon as the app is registered in Inngest, so the Worker must not be
+deployed or registered before the migration has succeeded.
+
 ```powershell
 cd apps/worker
 npx wrangler secret put DATABASE_URL        # repeat for every secret in .env.example
@@ -164,6 +169,8 @@ message, no InMail. HeyReach sends from your own LinkedIn account.
 
 ### One-time setup
 
+0. **Database.** Apply the migration that adds the `linkedin_outreach` table before the
+   Worker is deployed or registered in Inngest (see section 7).
 1. **Airtable.** In the `Leads` table, create three fields with exactly these names:
    - `li_request_status`: single select with the nine values in the table below.
    - `li_request_sent_at`: date with time.
