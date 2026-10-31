@@ -12,7 +12,7 @@
 import { LI_REQUEST_STATUSES, type LiRequestStatus } from "@hygiene/shared";
 import {
   acceptanceMessage,
-  accountWarning,
+  accountProblem,
   dayStopReason,
   DEFAULT_MIN_GAP_MS,
   failedMessage,
@@ -590,8 +590,9 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
     return await providerFailure(s, lead, day, error, false);
   }
   const account = accounts.find((a) => a.id === sender);
-  if (!account || accountWarning(account)) {
-    const reason = account ? "sender account warning" : "sender account not found";
+  const problem = account ? accountProblem(account) : "sender account not found in HeyReach";
+  if (problem !== null) {
+    const reason = problem;
     await stopDay(s, day, reason);
     return backToNotSent(s, lead, "account_warning", reason);
   }

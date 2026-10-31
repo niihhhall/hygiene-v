@@ -230,9 +230,35 @@ describe("runOutreachDay pacing", () => {
     );
     const summary = await runOutreachDay(s, steps);
     expect(summary.stoppedBy).toBe("account_warning");
+    expect(summary.results[0]?.detail).toMatch(/cooldown/);
     expect(slackPosts(fixtures).map((p) => p.kind)).toEqual(["plan", "stopped"]);
   });
 
+  it("sends when the sender is in no running campaign (isActive false, campaign Finished)", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 2 });
+    fixtures.override("heyreach", "/li_account/GetAll", () =>
+      ok({
+        items: [{ id: 1001, isActive: false, authIsValid: true, connectionRequestCooldown: false }],
+      }),
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.stoppedBy).toBeNull();
+    expect(summary.sent).toBe(2);
+  });
+  it("stops with the real reason when the LinkedIn login is lost", async () => {
+    const { s, steps, fixtures } = await setup({ leads: 2 });
+    fixtures.override("heyreach", "/li_account/GetAll", () =>
+      ok({
+        items: [
+          { id: 1001, isActive: false, authIsValid: false, connectionRequestCooldown: false },
+        ],
+      }),
+    );
+    const summary = await runOutreachDay(s, steps);
+    expect(summary.stoppedBy).toBe("account_warning");
+    expect(summary.results[0]?.detail).toMatch(/disconnected/);
+    expect(summary.sent).toBe(0);
+  });
   it("alert test posts one [TEST] sample of every alert, with synthetic text only", async () => {
     const { s, fixtures } = await setup({ leads: 0 });
     const res = await postAlertTest(s.slack, s.ctx);

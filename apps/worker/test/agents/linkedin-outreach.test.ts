@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountProblem,
   accountWarning,
   acceptanceMessage,
   dayStopReason,
@@ -231,12 +232,15 @@ describe("mapCampaignLead", () => {
 });
 
 describe("accountWarning", () => {
-  it("warns on an inactive sender, invalid auth or an active cooldown", () => {
+  it("warns on invalid auth or an active cooldown, with the reason", () => {
     const ok = { authIsValid: true, connectionRequestCooldown: false, isActive: true };
     expect(accountWarning(ok)).toBe(false);
     expect(accountWarning({ ...ok, authIsValid: false })).toBe(true);
     expect(accountWarning({ ...ok, connectionRequestCooldown: true })).toBe(true);
-    expect(accountWarning({ ...ok, isActive: false })).toBe(true);
+    expect(accountProblem({ ...ok, authIsValid: false })).toMatch(/disconnected/);
+    expect(accountProblem({ ...ok, connectionRequestCooldown: true })).toMatch(/cooldown/);
+    // No running campaign (Finished) makes isActive false: not a reason to stop (MARKEYE-155).
+    expect(accountWarning({ ...ok, isActive: false })).toBe(false);
   });
 });
 
