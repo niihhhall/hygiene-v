@@ -211,9 +211,21 @@ export interface AccountView {
   isActive: boolean;
 }
 
-/** An inactive sender, invalid auth or an active connection cooldown stops the day. */
+/**
+ * Why the sender cannot send now, or null. Only a lost LinkedIn login or a connection
+ * cooldown stops the day. `isActive` is ignored (MARKEYE-155): HeyReach sets it false when
+ * the sender is in no running campaign, which is normal once the campaign is Finished, and
+ * the next add starts the campaign again.
+ */
+export function accountProblem(account: AccountView): string | null {
+  if (!account.authIsValid) return "LinkedIn account disconnected from HeyReach, reconnect it";
+  if (account.connectionRequestCooldown) return "LinkedIn connection request cooldown";
+  return null;
+}
+
+/** True when `accountProblem` finds a reason to stop. */
 export function accountWarning(account: AccountView): boolean {
-  return !account.isActive || !account.authIsValid || account.connectionRequestCooldown;
+  return accountProblem(account) !== null;
 }
 
 export interface PendingRowView {
@@ -295,7 +307,7 @@ const STOP_LABELS: Record<OutreachStopReason, string> = {
   outside_window: "outside today's send window",
   daily_limit: "today's limit is reached",
   campaign_not_running: "the HeyReach campaign is not running",
-  account_warning: "HeyReach reports a warning on the LinkedIn account (limit or cooldown)",
+  account_warning: "HeyReach reports a problem with the LinkedIn sender account",
   heyreach_unavailable: "HeyReach is not answering",
   airtable_unavailable: "Airtable could not be read",
 };
