@@ -230,6 +230,7 @@ describe("runOutreachDay pacing", () => {
     );
     const summary = await runOutreachDay(s, steps);
     expect(summary.stoppedBy).toBe("account_warning");
+    expect(summary.results[0]?.detail).toMatch(/cooldown/);
     expect(slackPosts(fixtures).map((p) => p.kind)).toEqual(["plan", "stopped"]);
   });
 
