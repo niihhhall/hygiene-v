@@ -141,13 +141,14 @@ export async function fetchWatchedFields(
   recordId: string,
   ctx: CallContext,
 ): Promise<OwnerChangedRow["fields"]> {
-  const q = new URLSearchParams();
-  for (const f of WATCHED_FIELDS) q.append("fields[]", f);
+  // No `fields[]` here (MARKEYE-156): Airtable's single-record GET rejects it with 422
+  // "parameter validation failed". It returns every field; the schema keeps only the
+  // watched ones.
   const res = await callProvider(ctx, {
     provider: "airtable",
     endpoint: "/v0/{base}/{table}/{record}",
     method: "GET",
-    url: `${tableUrl(cfg)}/${encodeURIComponent(recordId)}?${q.toString()}`,
+    url: `${tableUrl(cfg)}/${encodeURIComponent(recordId)}`,
     headers: { authorization: `Bearer ${cfg.apiToken}` },
     payload: { recordId },
     cacheTtlMs: 0,

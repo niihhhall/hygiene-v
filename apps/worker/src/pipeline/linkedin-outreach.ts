@@ -558,6 +558,10 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
   const profileUrl = lead.linkedinUrl?.trim() ?? "";
   if (!isEligibleForOutreach(lead, null) || row.hold || profileUrl === "")
     return backToNotSent(s, lead, undefined, "no longer eligible");
+  // HeyReach answers "added 0, failed 0" for a lead without a last name (MARKEYE-173). Not
+  // planned again until the name is fixed (the eligible query needs a last name).
+  if ((lead.lastName?.trim() ?? "") === "")
+    return backToNotSent(s, lead, undefined, "last name missing");
 
   // (3) campaign and sender health
   // Only the HeyReach calls sit inside try, so a database error is never taken for a
@@ -671,7 +675,10 @@ export async function sendOneConnection(s: OutreachServices, leadId: string): Pr
     case "failed":
       return finish(s, lead, {
         status: "failed",
-        detail: `HeyReach added 0 leads (failed ${String(counts.failedLeadsCount)})`,
+        detail:
+          counts.failedLeadsCount === 0
+            ? "HeyReach skipped the lead without a reason (added 0, failed 0)"
+            : `HeyReach added 0 leads (failed ${String(counts.failedLeadsCount)})`,
       });
   }
 }

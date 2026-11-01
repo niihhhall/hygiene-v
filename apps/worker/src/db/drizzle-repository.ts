@@ -593,6 +593,10 @@ export class DrizzleRepository<H extends PgQueryResultHKT> implements Repository
           eq(leads.linkedinStatus, "linkedin_live"),
           isNotNull(leads.linkedinUrl),
           sql`btrim(${leads.linkedinUrl}) <> ''`,
+          // HeyReach silently skips a lead without a last name (MARKEYE-173).
+          isNotNull(leads.lastName),
+          // Same as JavaScript trim(): tabs and line breaks count as empty too.
+          sql`${leads.lastName} ~ '[^[:space:]]'`,
           // Only leads already in Airtable: the owner's switch is read there before a send.
           eq(leads.airtableSyncStatus, "synced"),
           isNotNull(leads.airtableRecordId),

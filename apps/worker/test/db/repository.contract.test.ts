@@ -670,6 +670,11 @@ describe.each(implementations)("%s", (_name, impl) => {
       await readyLead("E-12", { airtableSyncStatus: "pending", airtableRecordId: null });
       await readyLead("E-13", { airtableSyncStatus: "failed" });
       await readyLead("E-14", { airtableRecordId: null });
+      // No last name: HeyReach skips such a lead, so it is never planned (MARKEYE-173).
+      await readyLead("E-15", { lastName: null });
+      await readyLead("E-16", { lastName: " " });
+      await readyLead("E-17", { lastName: "\t" });
+      await readyLead("E-18", { lastName: "\n" });
       // A row in the other mode does not affect this mode.
       await repo.upsertOutreach(fresh.id, "dry_run", { status: "sent" });
 
