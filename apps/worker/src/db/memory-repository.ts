@@ -551,6 +551,8 @@ export class MemoryRepository implements Repository {
       .filter((l) => {
         if (l.linkedinStatus !== "linkedin_live") return false;
         if (l.linkedinUrl === null || l.linkedinUrl.trim() === "") return false;
+        // HeyReach silently skips a lead without a last name (MARKEYE-173).
+        if (l.lastName === null || l.lastName.trim() === "") return false;
         // Only leads already in Airtable: the owner's switch is read there before a send.
         if (l.airtableSyncStatus !== "synced" || l.airtableRecordId === null) return false;
         const o = this.findOutreach(l.id, mode);
