@@ -1,5 +1,5 @@
 /**
- * `pnpm hygiene:linkedin-check -- --from 26 --to 30` â€” checks the LinkedIn links of a range
+ * `pnpm hygiene:linkedin-check -- --from 26 --to 30` — checks the LinkedIn links of a range
  * of Airtable rows (Overall view order, 1-based), one step at a time:
  *
  *   1. format: https://www.linkedin.com/in/{slug}, no query or tracking parts

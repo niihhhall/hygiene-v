@@ -1,5 +1,5 @@
 /**
- * `pnpm hygiene:founder-search -- --rows 5,26-30` â€” Google founder search for Airtable rows
+ * `pnpm hygiene:founder-search -- --rows 5,26-30` — Google founder search for Airtable rows
  * (Overall view order, 1-based) through the Bright Data SERP zone (MARKEYE-102).
  *
  * Per lead: up to 3 Google searches (see agents/founder-search.agent.ts), at most

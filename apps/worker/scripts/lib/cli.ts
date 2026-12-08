@@ -55,7 +55,7 @@ export function loadDevVars(file = resolve(".dev.vars")): Record<string, string>
 }
 
 /**
- * "5,26-30" â†’ [5, 26, 27, 28, 29, 30]. Spaces also separate (PowerShell turns "a,b" into
+ * "5,26-30" → [5, 26, 27, 28, 29, 30]. Spaces also separate (PowerShell turns "a,b" into
  * "a b"). Stops as soon as more than `max` rows are named, so a huge range cannot exhaust
  * memory before the limit is checked.
  */
@@ -93,7 +93,7 @@ export interface AirtableConfig {
 export const DEFAULT_ROW_VIEW = "Overall";
 
 /**
- * Field maps of Airtable rows in the order of cfg.view (default DEFAULT_ROW_VIEW), reading pages of 100 (Airtable's maximum)
+ * Field maps of Airtable rows in the order of `cfg.view` (default DEFAULT_ROW_VIEW), reading pages of 100 (Airtable's maximum)
  * until `upTo` rows are loaded or the table ends. Responses are checked with Zod.
  */
 export async function fetchAirtableRows(
