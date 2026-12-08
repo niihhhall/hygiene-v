@@ -158,7 +158,7 @@ to date after every piece of work (see `conventions.md`).
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 9. MARKEYE-95 then 96: Attio CRM.
-10. M8 open source: 97 (MIT), 98 (audit in docs/OPEN_SOURCE_AUDIT.md), 99 (data/sample_leads.csv) and 100 (CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue forms) done on 2026-12-08. Next: 101 (owner decides history rewrite or fresh history, and whether .kiro/steering and tasks stay; then go public on the owner's go-ahead).
+10. M8 open source: 97 (MIT), 98 (audit in docs/OPEN_SOURCE_AUDIT.md), 99 (data/sample_leads.csv) and 100 (CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue forms) done on 2026-12-08. 101 done 2026-12-08: the repo is PUBLIC (owner confirmed; history items accepted, no rewrite). PR #18 merged (4709e96); all branches merged, no open PRs.
 11. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
 
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
