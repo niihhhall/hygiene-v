@@ -11,7 +11,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Cloudflare Workers](https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-F38020?logo=cloudflare&logoColor=white)
 ![Sends email](https://img.shields.io/badge/sends%20email-never-dc2626)
-![License](https://img.shields.io/badge/license-not%20chosen-lightgrey)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
 
 </div>
 
@@ -209,14 +209,18 @@ pnpm install
 pnpm check
 ```
 
-Put your lead file at `data/cfo_leads_cleaned.csv`. The `data/` folder is never committed.
-Then try a practice run on 10 leads. It needs no accounts and no keys, makes no outside calls
-and stores nothing:
+Then try a practice run on the made-up sample list in `data/sample_leads.csv` (12 fake leads,
+including a duplicate, a past "not interested" reply and a lead with no LinkedIn link). It needs
+no accounts and no keys, makes no outside calls and stores nothing:
 
 ```bash
-pnpm hygiene:inspect
-pnpm hygiene:sample -- --limit 10 --mode dry_run
+pnpm hygiene:inspect ../../data/sample_leads.csv
+pnpm hygiene:sample -- --csv ../../data/sample_leads.csv --limit 12 --mode dry_run
 ```
+
+To use your own list, put it at `data/cfo_leads_cleaned.csv` (the default path) with the same
+columns as the sample. Every other file in `data/` is git-ignored, so your leads are never
+committed.
 
 > [!NOTE]
 > Practice run results come from built-in sample answers. They show how the tool behaves,
@@ -270,10 +274,13 @@ GitHub.
 
 Questions and bug reports are welcome in
 [GitHub Issues](https://github.com/niihhhall/hygiene-v/issues). If you want to change the code,
-read the [developer guide](docs/DEVELOPMENT.md) first. Changes go through a pull request, and
-`pnpm check` must pass before you open one. See the [changelog](CHANGELOG.md) for what changed.
+read the [contributing guide](CONTRIBUTING.md) and the [developer guide](docs/DEVELOPMENT.md)
+first. Changes go through a pull request, and `pnpm check` must pass before you open one. See
+the [changelog](CHANGELOG.md) for what changed. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
-Found a security problem? Do not open a public issue. Report it privately through
+Found a security problem? Do not open a public issue. Follow the [security policy](SECURITY.md)
+and report it privately through
 [GitHub Security Advisories](https://github.com/niihhhall/hygiene-v/security/advisories/new).
 
 ## Credits
@@ -286,7 +293,7 @@ Built by [Nihal Mishra](https://github.com/niihhhall).
 
 ## License
 
-No license has been chosen yet. Until a `LICENSE` file is added, all rights are reserved.
+[MIT](LICENSE). The vendored nickname list stays under Apache 2.0 (see Credits).
 
 <div align="center">
 

@@ -9,7 +9,7 @@ to date after every piece of work (see `conventions.md`).
   10-lead dry run are Done in Linear. MARKEYE-71 (dry run gate) was approved by the owner on
   2026-10-27.
 - M6: Live calibration & rollout. Set up and loaded: Neon (7 tables), Airtable base "Lead
-  Hygiene List" (`appI9npRI1SSf30dm`, table `Leads`, 22 fields checked), Bright Data, three
+  Hygiene List" (id in `AIRTABLE_BASE_ID`, table `Leads`, 22 fields checked), Bright Data, three
   email checkers, and all 243 leads in Neon and Airtable (`pnpm hygiene:import`, about 40 s).
 - **MARKEYE-76 In Review: live calibration done on 2026-10-27** (first 10 masked leads,
   exhaustive). Result: ready_for_phase_2 7, manual_review 2, no_valid_email 1; 8 verified
@@ -153,12 +153,12 @@ to date after every piece of work (see `conventions.md`).
    Remaining:
    1. **Done: MARKEYE-154** (PR #14 merged `f464fd7`, deployed version `b4a7432b` on 2026-10-30, Inngest re-synced, `LINKEDIN_DAILY_LIMIT=20`). Owner sent 21 requests by hand on 2026-10-30 (Airtable Grid view rows 1 to 21); all 24 Airtable sent_manually marks are sent_manually in Neon (none left scheduled), 24 verified leads eligible for 31 Oct. Details: (branch `markeye-154-free-plan-steps`, owner 2026-10-30: he sends today's 20 by hand, Worker must do 20 from 31 Oct). Free plan allows 50 calls per Worker run; the 2026-10-30 day run failed at the 11th lead. Two causes, both fixed: Inngest checkpointing ran many steps in one Worker run (now `checkpointing: false`), and single steps made up to 139 calls. Plan, owner marks, resets, scout, daily check and Airtable import now run in small steps with one bulk lead lookup (`listLeadsWithOutreach`); the daily check polls Bright Data at most 10 times and writes Airtable in its own step. A test counts calls per step: worst step 30 (budget 40). After merge: deploy, Inngest re-sync, `LINKEDIN_DAILY_LIMIT=20` before 13:00 UTC on 31 Oct; mark the leads the owner sent by hand as sent_manually first.
    2. 31 Oct first runs: daily check (20 checked, 13 live) and plan (20) worked on the free plan. The first send stopped with account_warning: the HeyReach sender had authIsValid=false (LinkedIn login lost; owner reconnected) and isActive=false (no running campaign, campaign Finished). Nothing sent; the 20 went back to not_sent. **Done: MARKEYE-155** (PR #15 merged `8bda974`, deployed `d10196c1` on 2026-10-31): stop only on a lost login or a connection cooldown, ignore isActive, Slack names the real reason. Today's HeyReach stop cleared; 20 leads not_sent, waiting for the next run. 31 Oct rerun sent 20.
-   3. 1 Nov: only 4 planned (3 sent, 1 failed: HeyReach added 0, failed 0, lead not in the campaign; likely skipped by HeyReach's exclude settings, owner to check). **Done: MARKEYE-173** (PR #16 merged `dd45f06`, deployed `98edb9cf` on 2026-11-01; also: leads without a last name are never planned, Tyee Carr's name fixed and requeued, Jonathankie and Paulkey set to manual_review). The 26 unsynced leads are written by the 07:00 New York check's recovery step, before the 09:00 plan. Airtable's single-record GET rejects `fields[]` with 422, so every Airtable write after a LinkedIn check failed and 25 new linkedin_live leads stayed `airtable_sync_status=failed` (not eligible). Fix drops the query string; after deploy the check's recovery and the import write them.
+   3. 1 Nov: only 4 planned (3 sent, 1 failed: HeyReach added 0, failed 0, lead not in the campaign; likely skipped by HeyReach's exclude settings, owner to check). **Done: MARKEYE-173** (PR #16 merged `dd45f06`, deployed `98edb9cf` on 2026-11-01; also: leads without a last name are never planned, 6 cut CSV names fixed from their LinkedIn links and the leads requeued). The 26 unsynced leads are written by the 07:00 New York check's recovery step, before the 09:00 plan. Airtable's single-record GET rejects `fields[]` with 422, so every Airtable write after a LinkedIn check failed and 25 new linkedin_live leads stayed `airtable_sync_status=failed` (not eligible). Fix drops the query string; after deploy the check's recovery and the import write them.
    4. LinkedIn check for rows 41 to 243 in batches of 40; each live lead joins the queue.
    HeyReach trial ends about 2026-11-11. Full context: `tasks/HANDOVER.md`.
 8. MARKEYE-78: remaining 233 leads in `learned_order`, then reviewer pass in Airtable.
 9. MARKEYE-95 then 96: Attio CRM.
-10. M8 open source: 97, 98, 99, 100, then 101 (go public, owner go-ahead).
+10. M8 open source: 97 (MIT), 98 (audit in docs/OPEN_SOURCE_AUDIT.md), 99 (data/sample_leads.csv) and 100 (CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue forms) done on 2026-12-08. Next: 101 (owner decides history rewrite or fresh history, and whether .kiro/steering and tasks stay; then go public on the owner's go-ahead).
 11. Phase 2 ICP scoring: settle the open questions in `docs/PHASE_2_SCORING_NOTES.md` first.
 
 ## Waiting on owner (keys go in apps/worker/.dev.vars)
@@ -167,7 +167,7 @@ to date after every piece of work (see `conventions.md`).
 - Decision on the credit gap for the 233 leads: use Parallel for the leftovers, add a
   fourth checker (ZeroBounce is blocked locally), buy a few credits, or accept some
   verification_deferred leads and finish later.
-- Answers for MARKEYE-95 (Attio scope) and MARKEYE-97 (license: MIT, Apache 2.0 or AGPL).
+- Answers for MARKEYE-95 (Attio scope). License chosen: MIT (MARKEYE-97, 2026-12-08).
 - markeye-bot: Client ID and Client secret, to post updates as the bot.
 - M9 LinkedIn outreach: pilot day choice and go-ahead (MARKEYE-150); exact HeyReach trial end
   date for `HEYREACH_TRIAL_ENDS_ON`. Migrations and deploy are done (2026-10-30). HEYREACH_API_KEY filled and checked 2026-10-29 (1 LinkedIn
@@ -183,7 +183,7 @@ to date after every piece of work (see `conventions.md`).
   outreach hold, so the owner tracks requests in `li_request_status` instead.
   Build: PR #9 (MARKEYE-148, dry run only) in bot review, not merged.
 - Filled and checked: API_TOKEN, DATABASE_URL, AIRTABLE_API_TOKEN, AIRTABLE_BASE_ID,
-  BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (`gd_l1viktl72bvl7bjuj0`), BOUNCER_API_KEY,
+  BRIGHTDATA_API_TOKEN, BRIGHTDATA_DATASET_ID (LinkedIn people profiles dataset), BOUNCER_API_KEY,
   EMAILABLE_API_KEY, PARALLEL_API_KEY.
 - Filled, not fully tested: KICKBOX_API_KEY (balance permission off on purpose; no real
   email checked yet), INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY (tested at deploy),
