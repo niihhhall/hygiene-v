@@ -26,6 +26,7 @@ import { createLogger } from "../src/lib/logger";
 import { inlineSteps, runLeadHygiene, type HygieneRunResult } from "../src/pipeline/lead-hygiene";
 import { buildServices } from "../src/pipeline/services";
 import { parseLeadCsv } from "../src/services/csv.service";
+import { defaultLeadCsv } from "./lib/cli";
 
 const { values: args } = parseArgs({
   options: {
@@ -37,7 +38,7 @@ const { values: args } = parseArgs({
     force: { type: "boolean", default: false },
     details: { type: "boolean", default: false },
     "masked-only": { type: "boolean", default: false },
-    csv: { type: "string", default: "../../data/cfo_leads_cleaned.csv" },
+    csv: { type: "string", default: defaultLeadCsv() },
   },
 });
 

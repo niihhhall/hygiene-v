@@ -1,12 +1,14 @@
-## Linear
+## Issue
 
 <!-- Use the issue id; Linear links this PR automatically. "Fixes" closes the issue on merge. -->
 
 Fixes MARKEYE-
 
+<!-- Outside contributors: leave this out, or write "Fixes #<GitHub issue number>". -->
+
 ## Summary
 
-<!-- What changed and why, in 1–3 sentences. -->
+<!-- What changed and why, in 1 to 3 sentences. -->
 
 ## Testing
 
