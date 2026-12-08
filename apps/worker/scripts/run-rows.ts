@@ -1,6 +1,6 @@
 /**
  * `pnpm hygiene:run-rows -- --rows "1-3,12,20-40"` — run the hygiene pipeline for leads by
- * Airtable row (Grid view order, 1-based), using the leads already stored in Neon.
+ * Airtable row (order of the --view view, 1-based), using the leads already stored in Neon.
  *
  * Unlike `hygiene:sample`, this never rewrites a lead from the CSV, so corrections the owner
  * made (applied in Neon) are kept.
@@ -13,6 +13,7 @@
  *   --finders          turn on Prospeo and Hunter as the last step
  *   --all              also rerun leads that already have an email or are excluded
  *   --concurrency 3    leads at the same time (1 to 5)
+ *   --view Overall     Airtable view whose row order --rows follows
  *
  * Email order per lead: guesses from the verified name → checkers (VERIFIER_CHAIN order) →
  * Parallel → published search → Prospeo → Hunter. Caps: VERIFICATION_CREDIT_BUDGET, PARALLEL_MAX_TASKS,
@@ -29,6 +30,7 @@ import { mapWithConcurrency } from "../src/lib/utils";
 import { inlineSteps, runLeadHygiene } from "../src/pipeline/lead-hygiene";
 import { buildServices } from "../src/pipeline/services";
 import {
+  DEFAULT_ROW_VIEW,
   fetchAirtableRows,
   installNeonFetchRetry,
   loadDevVars,
@@ -46,6 +48,7 @@ const { values: args } = parseArgs({
     published: { type: "boolean", default: false },
     all: { type: "boolean", default: false },
     concurrency: { type: "string", default: "3" },
+    view: { type: "string", default: DEFAULT_ROW_VIEW },
   },
 });
 
@@ -88,6 +91,7 @@ async function main() {
         token: env.AIRTABLE_API_TOKEN,
         baseId: env.AIRTABLE_BASE_ID,
         table: env.AIRTABLE_TABLE_NAME,
+        view: args.view,
       },
       Math.max(...rowNumbers),
     )

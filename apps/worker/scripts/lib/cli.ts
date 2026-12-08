@@ -85,10 +85,15 @@ export interface AirtableConfig {
   token: string;
   baseId: string;
   table: string;
+  /** View whose row order row numbers follow; default DEFAULT_ROW_VIEW. */
+  view?: string;
 }
 
+/** The owner's full-table view (renamed from "Grid view" on 2026-11-02, MARKEYE-174). */
+export const DEFAULT_ROW_VIEW = "Overall";
+
 /**
- * Field maps of Airtable rows in Grid view order, reading pages of 100 (Airtable's maximum)
+ * Field maps of Airtable rows in the order of `cfg.view` (default DEFAULT_ROW_VIEW), reading pages of 100 (Airtable's maximum)
  * until `upTo` rows are loaded or the table ends. Responses are checked with Zod.
  */
 export async function fetchAirtableRows(
@@ -98,7 +103,7 @@ export async function fetchAirtableRows(
   const rows: Record<string, unknown>[] = [];
   let offset: string | undefined;
   do {
-    const q = new URLSearchParams({ pageSize: "100", view: "Grid view" });
+    const q = new URLSearchParams({ pageSize: "100", view: cfg.view ?? DEFAULT_ROW_VIEW });
     if (offset) q.set("offset", offset);
     const res = await fetch(
       `https://api.airtable.com/v0/${cfg.baseId}/${encodeURIComponent(cfg.table)}?${q.toString()}`,
