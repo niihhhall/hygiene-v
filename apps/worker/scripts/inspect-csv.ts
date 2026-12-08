@@ -7,8 +7,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { deduplicate, normalizeLead } from "../src/agents/normalizer.agent";
 import { parseLeadCsv } from "../src/services/csv.service";
+import { defaultLeadCsv } from "./lib/cli";
 
-const path = resolve(process.argv[2] ?? "../../data/cfo_leads_cleaned.csv");
+const path = resolve(process.argv[2] ?? defaultLeadCsv());
 const csv = parseLeadCsv(readFileSync(path, "utf8"));
 const normalized = csv.valid.map((v) => normalizeLead(v.row));
 const { unique, duplicates } = deduplicate(normalized);

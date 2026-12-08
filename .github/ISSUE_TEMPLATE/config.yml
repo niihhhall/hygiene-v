@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/niihhhall/hygiene-v/security/advisories/new
+    about: Never report security problems in a public issue.
+  - name: Developer guide
+    url: https://github.com/niihhhall/hygiene-v/blob/main/docs/DEVELOPMENT.md
+    about: Setup, settings and the practice run.

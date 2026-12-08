@@ -2,6 +2,7 @@
   "name": "hygiene-v",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Turns a messy lead list into verified, review-ready contacts. Never sends email.",
   "packageManager": "pnpm@10.33.0",

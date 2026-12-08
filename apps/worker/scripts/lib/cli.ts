@@ -5,6 +5,16 @@ import { neonConfig } from "@neondatabase/serverless";
 import { z } from "zod";
 import { stripQueryParams } from "../../src/lib/sentry";
 
+/** The private lead list (git-ignored). Paths are relative to apps/worker, where scripts run. */
+export const REAL_LEAD_CSV = "../../data/cfo_leads_cleaned.csv";
+/** The synthetic list committed for anyone who clones the repo (MARKEYE-99). */
+export const SAMPLE_LEAD_CSV = "../../data/sample_leads.csv";
+
+/** The private list when it exists, else the sample, so a fresh clone works without data. */
+export function defaultLeadCsv(): string {
+  return existsSync(REAL_LEAD_CSV) ? REAL_LEAD_CSV : SAMPLE_LEAD_CSV;
+}
+
 /**
  * Neon's HTTP driver sends one fetch per query, and long runs stopped on a single dropped
  * request (import 2026-10-26, run-rows 2026-10-27). Retry only that request, and only when no
