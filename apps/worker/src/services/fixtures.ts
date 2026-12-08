@@ -96,6 +96,16 @@ function linkedinBody(url: string): unknown {
         error_code: "dead_page",
       },
     ];
+  // The only error Bright Data sent live (MARKEYE-74): a profile hidden from logged-out views.
+  if (b < 14)
+    return [
+      {
+        _fixture: true,
+        input_url: url,
+        error: "The profile is hidden or private.",
+        error_code: "dead_page",
+      },
+    ];
   if (b < 15) return [];
   const name = slug
     .split("-")

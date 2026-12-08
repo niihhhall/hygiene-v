@@ -6,9 +6,14 @@
  * with body {"input":[{"url":…}]}. 200 → array of records. 202 → {snapshot_id}: still running,
  * so we poll /datasets/v3/progress/{id} and download /datasets/v3/snapshot/{id}?format=json.
  *
- * TODO(confirm-schema): record field names for the "LinkedIn people profiles" dataset and the
- * exact error/warning codes for a deleted or missing profile. Parsing is lenient and the raw
- * record is always stored, so nothing is lost while these are unconfirmed (MARKEYE-74).
+ * Confirmed live (MARKEYE-74, 192 scrapes and 52 downloads, 2026-10-26 to 2026-11-11):
+ * - 200: an array of records with id, name, first_name, last_name, position (can be null),
+ *   about, current_company {name, link, company_id}, experience, url, input_url.
+ * - 200 with [{error: "The profile is hidden or private.", error_code: "dead_page"}].
+ * - 202: {message, snapshot_id}; progress answers {status: "running" | "ready", ...}.
+ * - 502 with a text body, and client timeouts.
+ * A deleted profile was never seen; its code stays an assumption in NOT_FOUND_CODES. Parsing
+ * stays lenient and the raw record is always stored.
  */
 import { z } from "zod";
 import { HttpError, TimeoutError } from "../lib/errors";

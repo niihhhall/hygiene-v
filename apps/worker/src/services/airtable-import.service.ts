@@ -37,7 +37,8 @@ const text = z
   .optional()
   .transform((v) => (v === undefined || v === null ? null : String(v).trim() || null));
 
-// TODO(confirm-schema): Airtable list records; fields only contain non-empty cells.
+// Airtable list records, confirmed live (MARKEYE-74): {records: [{id, createdTime, fields}],
+// offset?}; `fields` leaves out empty cells, so every field is optional.
 const PageSchema = z
   .object({
     records: z.array(
@@ -118,7 +119,8 @@ export async function fetchOwnerChangedRows(
   throw new Error(`Airtable owner-change scan has more than ${String(MAX_PAGES)} pages`);
 }
 
-// TODO(confirm-schema): Airtable get record.
+// Airtable get record, confirmed live (MARKEYE-74): {id, createdTime, fields} with every
+// non-empty field. A `fields[]` query is rejected with 422 (MARKEYE-173).
 const RecordSchema = z
   .object({
     id: z.string(),

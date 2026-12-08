@@ -3,8 +3,10 @@
  * provider that maps the native response onto safe | risky | invalid | catch_all | unknown.
  *
  * Response fields below were taken from each provider's public API docs on 2026-10-23
- * (links per spec). Items not stated in the docs are marked TODO(confirm-schema) and must be
- * checked against a live response before go-live (MARKEYE-74).
+ * (links per spec) and checked against live answers (MARKEYE-74, 2026-10-27 to 2026-11-11):
+ * Emailable 63, Bouncer 58, Kickbox 15. ZeroBounce was never called (its firewall blocks the
+ * owner's machine), so its spec is from the docs only. No checker ran out of credits, so the
+ * out-of-credit answers below are from the docs, not seen live.
  */
 import type {
   VerificationVerdict,
@@ -132,7 +134,9 @@ export function createVerifier(spec: VerifierSpec, apiKey: string): EmailVerifie
 // Bouncer — https://docs.usebouncer.com/api-reference/real-time/verify-email
 // GET /v1.1/email/verify?email=&timeout=, header x-api-key.
 // status: deliverable | risky | undeliverable | unknown; domain.acceptAll: "yes" | "no" | "unknown".
-// TODO(confirm-schema): HTTP status for exhausted credits (assumed 402) and whether unknown is charged.
+// Confirmed live: HTTP 200 with status deliverable | undeliverable, reason accepted_email |
+// rejected_email, domain {acceptAll, free, disposable}, account {role}. Out of credits is
+// assumed to be HTTP 402 (docs); not seen live.
 export const bouncerSpec: VerifierSpec = {
   name: "bouncer",
   endpoint: "/v1.1/email/verify",
@@ -166,6 +170,8 @@ export const bouncerSpec: VerifierSpec = {
 // HTTP 249 = "taking longer, send again" (no state in body); 402 = not enough credits; 401/403 = auth.
 // Confirmed live 2026-10-27: deliverable + accept_all false (reason accepted_email, score 100) and
 // risky + accept_all true (reason low_deliverability) both arrive with HTTP 200 in this shape.
+// Also seen live: undeliverable (reason rejected_email), and state unknown with reason
+// unexpected_error (Emailable could not finish the check; mapped to unknown).
 export const emailableSpec: VerifierSpec = {
   name: "emailable",
   endpoint: "/v1/verify",
@@ -197,7 +203,10 @@ export const emailableSpec: VerifierSpec = {
 // Kickbox — https://docs.kickbox.com/docs/single-verification-api
 // GET /v2/verify?email=&apikey=&timeout=(ms). result: deliverable | undeliverable | risky | unknown;
 // accept_all: boolean; success: boolean; message.
-// TODO(confirm-schema): HTTP status + message for insufficient balance (assumed 402/403 mentioning "balance").
+// Confirmed live: HTTP 200 with success true, result deliverable | risky, reason accepted_email |
+// low_deliverability, accept_all, sendex (1, or about 0.71 to 0.75 on catch-all). Network
+// errors ("fetch failed") happen now and then and are retried. Insufficient balance is assumed
+// to be 402/403 mentioning "balance" (docs); not seen live.
 export const kickboxSpec: VerifierSpec = {
   name: "kickbox",
   endpoint: "/v2/verify",

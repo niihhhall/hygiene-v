@@ -10,9 +10,12 @@
  * Every call goes through callProvider (logged, fixtures in dry run, never cached). Stored
  * payloads hold ids, a hash of the profile URL and the purpose, never names or keys.
  *
- * TODO(confirm-schema): the docs type several numbers and booleans as strings and do not show
- * every response field, so parsing is lenient (coerced numbers, "true"/"false" strings).
- * Confirm the shapes on the 5-lead pilot (MARKEYE-150).
+ * Confirmed live (MARKEYE-74, 2026-10-29 to 2026-11-11): every answer used real JSON numbers
+ * and booleans. GetById {id, name, status, campaignAccountIds, progressStats, ...};
+ * li_account/GetAll {items: [{id, isActive, authIsValid, connectionRequestCooldown,
+ * accountLimits, ...}], totalCount}; IsConnection {isConnection}; AddLeadsToCampaignV2
+ * {addedLeadsCount, updatedLeadsCount, failedLeadsCount}; GetLeadsFromCampaign {items, totalCount}.
+ * Parsing stays lenient (strings are still coerced) because the docs type them as strings.
  */
 import { z } from "zod";
 import { normalizeLinkedInUrl } from "../agents/normalizer.agent";
@@ -360,10 +363,11 @@ const firstString = (...values: unknown[]): string | null => {
 };
 
 /**
- * Reads a HeyReach webhook body. TODO(confirm-schema): HeyReach does not document the body,
- * so the event type, profile URL and time are looked up under several likely names and the
- * URL is normalized. Confirm on the 5-lead pilot (MARKEYE-150). Null when the body is not a
- * JSON object.
+ * Reads a HeyReach webhook body. HeyReach does not document the body, and the Worker does
+ * not store webhook bodies, so the event type, profile URL and time are looked up under
+ * several likely names and the URL is normalized. The twice-daily scout reads the campaign
+ * too, so an acceptance is found even if a webhook cannot be read. Null when the body is not
+ * a JSON object.
  */
 export function parseHeyReachWebhook(body: unknown): ParsedHeyReachWebhook | null {
   const b = asRecord(body);

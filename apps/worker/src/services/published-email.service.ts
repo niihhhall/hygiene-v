@@ -6,8 +6,9 @@
  *
  * POST https://api.brightdata.com/request {zone, url, format:"raw"} returns the page HTML
  * (stored by callProvider as {text}). Pages are cached 30 days.
- * TODO(confirm-schema): the unlocker's error answers (seen live: HTTP 200 with an empty body
- * and an x-brd-error header for a site that answers 403). An empty page is treated as no page.
+ * Confirmed live (MARKEYE-74, 27 page reads): a page arrives as HTTP 200 with the HTML; a site
+ * that blocks answers HTTP 200 with an empty body (and an x-brd-error header); slow sites
+ * time out. An empty page is treated as no page.
  */
 import { findEmails } from "../agents/published-email.agent";
 import { HttpError, TimeoutError } from "../lib/errors";

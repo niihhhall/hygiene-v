@@ -10,9 +10,10 @@
  * Neither is cached; the search is tried again, up to `maxAttempts`, and a rejected query
  * waits `REJECTED_QUERY_DELAY_MS` first.
  *
- * TODO(confirm-schema): the exact body for a query with zero results (assumed: an object
- * without `organic`) and Bright Data's error body shapes. Parsing is lenient and the raw
- * body is stored in provider_responses.
+ * Confirmed live (MARKEYE-74, 125 searches): a result is {general, input, organic: [{link,
+ * title, description, source, rank}], images, navigation, pagination}; a query with no results
+ * comes back without `organic` (5 times). Errors were the empty body, the plain-text rejection
+ * above and timeouts. Parsing stays lenient and the raw body is stored in provider_responses.
  */
 import { z } from "zod";
 import type { SearchResult } from "../agents/founder-search.agent";

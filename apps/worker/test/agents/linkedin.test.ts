@@ -208,6 +208,19 @@ describe("classifyLinkedIn", () => {
     ).toBe("linkedin_not_found");
   });
 
+  it("treats a hidden or private profile as unknown, because it exists (MARKEYE-74)", () => {
+    // The exact live answer, seen 15 times.
+    expect(
+      classifyLinkedIn(
+        records({
+          error: "The profile is hidden or private.",
+          error_code: "dead_page",
+          input_url: URL_,
+        }),
+      ),
+    ).toMatchObject({ status: "linkedin_unknown", reason: "profile is hidden or private" });
+  });
+
   it.each([
     [{ error: "Blocked by login wall", error_code: "login_required" }, "blocked or rate limited"],
     [{ error: "HTTP 999 from linkedin" }, "blocked or rate limited"],
