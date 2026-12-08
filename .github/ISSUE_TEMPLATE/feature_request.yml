@@ -5,6 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
+        Never paste real keys, real lead data, emails, LinkedIn links or account ids here.
         Requests that make the tool send email are out of scope and will be closed.
   - type: textarea
     id: problem
