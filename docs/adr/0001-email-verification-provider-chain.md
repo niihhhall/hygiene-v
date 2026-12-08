@@ -37,6 +37,6 @@ Implement `EmailVerifier` adapters for all four and run them as an ordered chain
   Postgres (optional — Neon branches work too).
 - Results from different providers are not perfectly comparable; `verification_provider` is
   stored per candidate so results can be audited by source.
-- Native response fields are `TODO(confirm-schema)` until checked against each provider's
-  live docs.
+- Native response fields were checked against live answers (MARKEYE-74); out-of-credit
+  answers were never seen and still follow the docs.
 - Use one account per vendor; multiple free accounts usually violate terms of service.

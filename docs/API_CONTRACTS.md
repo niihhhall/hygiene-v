@@ -176,7 +176,7 @@ POST /webhooks/heyreach?token=<HEYREACH_WEBHOOK_SECRET>
 
 Configure one HeyReach webhook per event type on the campaign: `CONNECTION_REQUEST_SENT` and
 `CONNECTION_REQUEST_ACCEPTED`. The body is not documented by HeyReach, so it is parsed
-leniently (TODO(confirm-schema), checked on the pilot):
+leniently (never stored, so not confirmed live; the twice-daily scout also reads the campaign, MARKEYE-74):
 
 - event type from `eventType`, `event_type` or `type` (case-insensitive);
 - profile URL from `lead.profileUrl`, `lead.profile_url`, `lead.linkedin_url`,
@@ -217,9 +217,9 @@ ids within 24 h, which makes double-submits harmless.
 
 ## Internal: provider adapter interfaces
 
-Defined in `packages/shared/src/schemas/providers.ts`. Exact third-party response shapes are
-`TODO(confirm-schema)` until checked against live docs; adapters parse leniently and store
-the raw body.
+Defined in `packages/shared/src/schemas/providers.ts`. Third-party response shapes were checked
+against live answers (MARKEYE-74); each adapter's header lists what was confirmed and what is
+still from the docs. Adapters parse leniently and store the raw body.
 
 ```ts
 interface LinkedInProvider {

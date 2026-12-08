@@ -187,8 +187,8 @@ Pure function: `CsvLeadRow → NormalizedLead`.
 - Extracts `full_name, current_title, current_company, location, profile_url,
   public_identifier` and the intent signals that are available (about text, recent
   activity, experience descriptions). These feed scoring.
-- The `TODO(confirm-schema)` markers stay until the response shape is checked against
-  live Bright Data docs. The adapter parses with a permissive Zod schema and stores
+- The response shape was checked against live Bright Data answers (MARKEYE-74); a hidden
+  or private profile is `linkedin_unknown`, never not found. The adapter parses with a permissive Zod schema and stores
   whatever it cannot map in `raw_response`.
 
 ### 6.3 Email reconstruction (`email-reconstruction.agent.ts`)
@@ -219,8 +219,8 @@ Verification uses a provider chain (ADR 0001): Bouncer, then Emailable, then Kic
 ZeroBounce, giving 550 free credits in total.
 
 - Each adapter maps its native result onto the shared statuses
-  `safe | risky | invalid | catch_all | unknown`. The exact native field names are
-  `TODO(confirm-schema)` per provider.
+  `safe | risky | invalid | catch_all | unknown`. The native field names were
+  checked against live answers (MARKEYE-74).
 - Failover to the next provider happens only on transport or availability failures: retries
   exhausted on 429/5xx or timeout, an auth error, or out of credits. Those also put the
   provider into a cooldown (`PROVIDER_COOLDOWN_MINUTES`, default 30). A real verdict is

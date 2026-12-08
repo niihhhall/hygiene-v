@@ -78,8 +78,10 @@ to date after every piece of work (see `conventions.md`).
 1. Owner reviews the calibration results (MARKEYE-76, then the MARKEYE-77 gate): confirm the
    learned order and choose how to cover the credit gap (see Waiting on owner).
 2. Owner confirms the Sentry test event in the dashboard.
-3. Fix PR for the live findings (MARKEYE-74), then confirm the Emailable and Kickbox response
-   shapes with real emails and resolve every `TODO(confirm-schema)`.
+3. **Done: MARKEYE-74** (PR #19 merged `2f7e4ff`, 2026-12-08): every `TODO(confirm-schema)` checked
+   against live answers; hidden LinkedIn profiles are linkedin_unknown, and the 15 such leads were
+   moved to manual_review. Deploy pending: wrangler login expired on the owner's PC. MARKEYE-73
+   Done (health all configured).
 4. MARKEYE-75: deploy the Worker and register the Inngest app.
 5. MARKEYE-102: LinkedIn method approved by the owner on 2026-10-27 for the first 40 Airtable
    rows (owner reviews the manual_review ones by hand). Use the same method for every later
