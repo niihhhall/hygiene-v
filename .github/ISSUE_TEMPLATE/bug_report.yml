@@ -1,0 +1,61 @@
+name: Bug report
+description: Something does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Never paste real keys, real lead data, emails, LinkedIn links or account ids here.
+        Security problems go to the private advisory form instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Ideally with the sample list, for example `pnpm hygiene:sample -- --csv ../../data/sample_leads.csv --limit 12 --mode dry_run`.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - dry_run
+        - live
+    validations:
+      required: true
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      options:
+        - Lead import
+        - LinkedIn check
+        - Email finding or checking
+        - Airtable sync
+        - LinkedIn requests (HeyReach)
+        - Alerts (Slack, Sentry)
+        - Scripts or setup
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      description: Remove any names, emails, links and keys before pasting.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.1.0 or a commit id"
