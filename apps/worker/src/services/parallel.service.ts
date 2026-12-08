@@ -8,7 +8,10 @@
  * Auth header: x-api-key.
  *
  * Results are only ever added as `pending` candidates — never treated as verified.
- * TODO(confirm-schema): result payload when a run fails or the blocking call times out.
+ * Confirmed live (MARKEYE-74, 7 runs): create answers HTTP 202 {run_id, status: "queued",
+ * warnings: [{type: "spec_validation_warning"}], ...}; result answers HTTP 200 {run: {status:
+ * "completed"}, output: {type: "json", content: {emails, confidence, source_url, linkedin_url},
+ * basis}}. A failed or timed-out run was never seen; it is handled as a failed lookup.
  */
 import {
   isRoleAddress,

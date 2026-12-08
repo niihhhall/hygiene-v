@@ -10,9 +10,12 @@
  *   Answer: {data: {email, score, accept_all, verification: {status}}}. Checked against the
  *   docs on 2026-10-27.
  *
- * TODO(confirm-schema): Prospeo's error body for "no match" and "no credits", and Hunter's
- * answer when nothing is found (assumed: data.email null). Parsing is lenient; the raw body
- * is stored in provider_responses.
+ * Confirmed live (MARKEYE-74): Prospeo answers no match with HTTP 400 {error: true,
+ * error_code: "NO_MATCH"} and too many requests with HTTP 429 {error: true, error_code:
+ * "Rate limit exceeded"}; a hit is HTTP 200 {error: false, person: {email: {email, status:
+ * "VERIFIED", revealed}}}. Hunter answers nothing found with HTTP 200 and data.email null
+ * (3 of 18 lookups). Prospeo's "no credits" answer was never seen. Parsing stays lenient; the
+ * raw body is stored in provider_responses.
  */
 import { z } from "zod";
 import { HttpError, TimeoutError } from "../lib/errors";

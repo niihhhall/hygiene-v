@@ -185,9 +185,12 @@ export type CampaignLeadOutcome =
 const eq = (a: string | null | undefined, b: string) => (a ?? "").toLowerCase() === b.toLowerCase();
 
 /**
- * Maps a GetLeadsFromCampaign item. TODO(confirm-schema): the codes come from HeyReach's CLI
- * docs; a pending invitation sent by hand has no documented code, so any error code or
- * failure message mentioning an invitation or pending request counts as `sent_manually`.
+ * Maps a GetLeadsFromCampaign item. Seen live (MARKEYE-74, 35 reads): leadCampaignStatus
+ * Pending | InSequence | Finished, leadConnectionStatus None | ConnectionSent |
+ * ConnectionAccepted, errorCode always null. The error codes below come from HeyReach's CLI
+ * docs and were never seen live; a pending invitation sent by hand has no documented code, so
+ * any error code or failure message mentioning an invitation or pending request counts as
+ * `sent_manually`.
  */
 export function mapCampaignLead(item: CampaignLeadView): CampaignLeadOutcome {
   if (eq(item.leadConnectionStatus, "ConnectionAccepted")) return "accepted";

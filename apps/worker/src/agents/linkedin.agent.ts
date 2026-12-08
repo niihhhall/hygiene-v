@@ -9,9 +9,12 @@ import type { LinkedInLookup, LinkedInProfile, LinkedInResultStatus } from "@hyg
 import type { BrightDataLookup, BrightDataProfileRecord } from "../services/brightdata.service";
 
 /**
- * Error/warning codes treated as "this profile does not exist".
- * TODO(confirm-schema): confirm exact codes against live Bright Data responses (MARKEYE-74).
- * Until confirmed, only these explicit codes — never free-text guesses — produce not_found.
+ * Error/warning codes treated as "this profile does not exist". Only these explicit codes,
+ * never free-text guesses, produce not_found.
+ *
+ * Checked live (MARKEYE-74, answers from 2026-10-26 to 2026-11-11): the only error code seen
+ * was `dead_page`, and all 15 times its text was "The profile is hidden or private." A hidden
+ * profile exists, so that text makes it `linkedin_unknown` (see HIDDEN_PROFILE).
  */
 export const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   "dead_page",
@@ -20,6 +23,8 @@ export const NOT_FOUND_CODES: ReadonlySet<string> = new Set([
   "page_not_found",
 ]);
 
+/** Bright Data's text for a profile that exists but cannot be read logged out. */
+const HIDDEN_PROFILE = /\b(hidden|private)\b/i;
 const BLOCKED_HINT = /\b(999|login|sign[- ]?in|authwall|captcha|blocked|rate.?limit|429)\b/i;
 
 export interface LinkedInClassification extends LinkedInLookup {
@@ -85,6 +90,8 @@ export function classifyLinkedIn(lookup: BrightDataLookup): LinkedInClassificati
     return make("linkedin_unknown", "bright data returned no record", null, lookup.snapshotId);
 
   const code = (record.error_code ?? record.warning_code ?? "").toLowerCase();
+  if (HIDDEN_PROFILE.test(record.error ?? ""))
+    return make("linkedin_unknown", "profile is hidden or private", null, lookup.snapshotId);
   if (code && NOT_FOUND_CODES.has(code))
     return make("linkedin_not_found", `bright data: ${code}`, null, lookup.snapshotId);
 

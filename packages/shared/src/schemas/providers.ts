@@ -10,7 +10,8 @@ import {
 
 /**
  * Provider-agnostic outcomes. Each adapter in apps/worker/src/services maps its native
- * response onto these; native response shapes are TODO(confirm-schema) per adapter.
+ * response onto these; each adapter's header says which native shapes were confirmed live
+ * (MARKEYE-74).
  */
 
 /** Email verification (ADR 0001). `verdict` is final; `unavailable` triggers failover. */
